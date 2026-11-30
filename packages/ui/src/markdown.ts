@@ -154,14 +154,29 @@ function parseTableRow(line: string): string[] {
 
 function inline(text: string): string {
   let html = "", offset = 0;
-  for (const match of text.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)) {
-    html += inlineText(text.slice(offset, match.index));
-    const label = inlineText(match[1]!);
-    const url = match[2]!;
+  let scanFrom = 0;
+  while (scanFrom < text.length) {
+    const labelStart = text.indexOf("[", scanFrom);
+    if (labelStart === -1) break;
+    const labelEnd = text.indexOf("]", labelStart + 1);
+    if (labelEnd === -1) break;
+
+    // Any other opening bracket before this closing bracket has the same
+    // suffix. Advance past it so unfinished links stay cheap to render.
+    scanFrom = labelEnd + 1;
+    if (labelEnd === labelStart + 1 || text[scanFrom] !== "(") continue;
+    const urlStart = scanFrom + 1;
+    const urlEnd = text.indexOf(")", urlStart);
+    if (urlEnd === -1) break;
+    if (urlEnd === urlStart) continue;
+
+    html += inlineText(text.slice(offset, labelStart));
+    const label = inlineText(text.slice(labelStart + 1, labelEnd));
+    const url = text.slice(urlStart, urlEnd);
     let allowed = false;
     try { allowed = ["http:", "https:", "mailto:"].includes(new URL(url, "https://xgoose.org").protocol); } catch {}
     html += allowed ? `<a href="${escAttr(url)}" target="_blank" rel="noopener">${label}</a>` : label;
-    offset = match.index! + match[0].length;
+    scanFrom = offset = urlEnd + 1;
   }
   return html + inlineText(text.slice(offset));
 }

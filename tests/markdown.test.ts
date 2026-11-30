@@ -44,4 +44,20 @@ test("links escape attributes, retain query strings and reject executable scheme
   for (const url of ['/topic/1','#reply-2','mailto:hello@example.test']) {
     assert.ok(renderMarkdown(`[source](${url})`).includes(`href="${url}"`));
   }
+  assert.equal(
+    renderMarkdown('[](/empty-label) [empty-url]() [outer [inner](/a(b) [next](#ok) [unfinished'),
+    '<p>[](/empty-label) [empty-url]() <a href="/a(b" target="_blank" rel="noopener">outer [inner</a> <a href="#ok" target="_blank" rel="noopener">next</a> [unfinished</p>',
+  );
+});
+
+test("long streamed link prefixes stay readable without stalling the renderer", () => {
+  const result = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
+    import assert from "node:assert/strict";
+    import { renderMarkdown } from "./packages/ui/src/markdown.ts";
+    for (const text of ["[".repeat(320_000), "[label](".repeat(40_000)]) {
+      assert.equal(renderMarkdown(text), "<p>" + text + "</p>");
+    }
+  `], { cwd: new URL("..", import.meta.url), encoding: "utf8", timeout: 8000 });
+  assert.equal(result.error, undefined, `Renderer failed or hung: ${result.error}`);
+  assert.equal(result.status, 0, result.stderr);
 });

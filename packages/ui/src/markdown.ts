@@ -3,7 +3,11 @@
 // special `reply` / `reply to=#N` fence that becomes a one-click Post widget.
 
 export function renderMarkdown(text: string): string {
-  if (!text) return "";
+  return renderMarkdownBlocks(text).join("\n");
+}
+
+export function renderMarkdownBlocks(text: string, preview = false): string[] {
+  if (!text) return [];
   const lines = text.replace(/<br\s*\/?>/gi, "\n").split("\n");
   const blocks: string[] = [];
   let i = 0;
@@ -23,17 +27,21 @@ export function renderMarkdown(text: string): string {
       }
       i++;
       if (lang.startsWith("reply")) {
+        const replyBody = `<div class="reply-body">${codeLines.map((l) => esc(l)).join("<br>")}</div>`;
+        if (preview) {
+          blocks.push(`<div class="reply-block">${replyBody}</div>`);
+          continue;
+        }
         const raw = codeLines.join("\n");
         const replyTo = lang.match(/(?:^|\s)to=#(\d+)/)?.[1] || "";
         const replyLabel = replyTo
           ? `<span class="reply-to">replying to #${esc(replyTo)}</span>`
           : "";
-        const replyBody = codeLines.map((l) => esc(l)).join("<br>");
         blocks.push(
           `<div class="reply-block" data-raw="${escAttr(raw)}"${
             replyTo ? ` data-reply-to="${escAttr(replyTo)}"` : ""
           }>` +
-            `<div class="reply-body">${replyBody}</div>` +
+            replyBody +
             `<div class="reply-footer">${replyLabel}<button class="reply-post-btn">Post</button></div>` +
             "</div>",
         );
@@ -129,7 +137,7 @@ export function renderMarkdown(text: string): string {
     }
     blocks.push(`<p>${paraLines.map((l) => inline(l)).join("<br>")}</p>`);
   }
-  return blocks.join("\n");
+  return blocks;
 }
 
 function isTableStart(lines: string[], index: number): boolean {
@@ -146,14 +154,29 @@ function parseTableRow(line: string): string[] {
 
 function inline(text: string): string {
   let html = "", offset = 0;
-  for (const match of text.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)) {
-    html += inlineText(text.slice(offset, match.index));
-    const label = inlineText(match[1]!);
-    const url = match[2]!;
+  let scanFrom = 0;
+  while (scanFrom < text.length) {
+    const labelStart = text.indexOf("[", scanFrom);
+    if (labelStart === -1) break;
+    const labelEnd = text.indexOf("]", labelStart + 1);
+    if (labelEnd === -1) break;
+
+    // Any other opening bracket before this closing bracket has the same
+    // suffix. Advance past it so unfinished links stay cheap to render.
+    scanFrom = labelEnd + 1;
+    if (labelEnd === labelStart + 1 || text[scanFrom] !== "(") continue;
+    const urlStart = scanFrom + 1;
+    const urlEnd = text.indexOf(")", urlStart);
+    if (urlEnd === -1) break;
+    if (urlEnd === urlStart) continue;
+
+    html += inlineText(text.slice(offset, labelStart));
+    const label = inlineText(text.slice(labelStart + 1, labelEnd));
+    const url = text.slice(urlStart, urlEnd);
     let allowed = false;
     try { allowed = ["http:", "https:", "mailto:"].includes(new URL(url, "https://xgoose.org").protocol); } catch {}
     html += allowed ? `<a href="${escAttr(url)}" target="_blank" rel="noopener">${label}</a>` : label;
-    offset = match.index! + match[0].length;
+    scanFrom = offset = urlEnd + 1;
   }
   return html + inlineText(text.slice(offset));
 }

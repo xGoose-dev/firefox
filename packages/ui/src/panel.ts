@@ -8,7 +8,7 @@ import {applyAppearance,type AppearanceState} from "./appearance";
 // expanding it lists each call with its input and output.
 
 import {prepareImage,imageDataUrl,MAX_ATTACHMENTS,type ImageAttachment} from "./images";
-import { renderMarkdown } from "./markdown";
+import { renderMarkdownBlocks } from "./markdown";
 import { describeToolCall, summarizeToolResult } from "./toolLabels";
 import { DEFAULT_LAYOUT, type Corner, type Layout } from "./layout";
 
@@ -1453,16 +1453,43 @@ export function createPanel(opts: CreatePanelOpts = {}): Panel {
     const node = el("msg-ai");
     append(node);
     let cached = "";
+    let renderedBlocks: string[] = [];
     let renderTimer: number | null = null;
+    function render(preview: boolean): void {
+      if (node.parentElement !== msgs) return;
+      const blocks = renderMarkdownBlocks(cached, preview);
+      let shared = 0;
+      while (shared < renderedBlocks.length && renderedBlocks[shared] === blocks[shared]) {
+        shared++;
+      }
+      if (shared === renderedBlocks.length && shared === blocks.length) return;
+
+      // Keep earlier elements in place so a stream update preserves link focus
+      // and the scroll position inside completed code blocks and tables.
+      const tail = document.createElement("template");
+      const separator = shared > 0 && shared < blocks.length ? "\n" : "";
+      tail.innerHTML = separator + blocks.slice(shared).join("\n");
+      if (shared === 0) {
+        node.replaceChildren(tail.content);
+      } else {
+        if (shared < renderedBlocks.length) {
+          const range = document.createRange();
+          range.setStartAfter(node.children[shared - 1]!);
+          range.setEnd(node, node.childNodes.length);
+          range.deleteContents();
+        }
+        node.append(tail.content);
+      }
+      renderedBlocks = blocks;
+      scroll();
+    }
     function updateMarkdown(text: string): void {
+      if (cached === text) return;
       cached = text;
       if (renderTimer != null) return;
       renderTimer = window.setTimeout(() => {
         renderTimer = null;
-        // While streaming, render as plain text to avoid expensive re-parsing
-        node.style.whiteSpace = "pre-wrap";
-        node.textContent = cached.replace(/<br\s*\/?>/gi, "\n");
-        scroll();
+        render(true);
       }, RENDER_INTERVAL);
     }
     function finalize(): void {
@@ -1470,9 +1497,7 @@ export function createPanel(opts: CreatePanelOpts = {}): Panel {
         clearTimeout(renderTimer);
         renderTimer = null;
       }
-      node.style.whiteSpace = "";
-      node.innerHTML = renderMarkdown(cached);
-      scroll();
+      render(false);
     }
     return { el: node, updateMarkdown, finalize };
   }

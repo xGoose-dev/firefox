@@ -10,6 +10,7 @@ import {reviewRecovery} from './review-recovery-firefox.mjs';
 import {networkCompatibility} from './network-compatibility-firefox.mjs';
 const requests=[];
 let contextFixture=null;
+let continueMarkdown, finishMarkdown;
 const server=createServer(async(req,res)=>{
  if(req.url.includes('/chat/completions')){
   let data='';for await(const b of req)data+=b;requests.push(JSON.parse(data));
@@ -36,6 +37,12 @@ const server=createServer(async(req,res)=>{
   const delta=i===1?{tool_calls:[{index:0,id:'read-fixture',type:'function',function:{name:'read_page',arguments:JSON.stringify({format:'text'})}}]}:{content:'Firefox research complete. The page explains how xgoose brings AI research, website skills and images into your current tab. Your provider stays under your control. [Read the source]('+base+'/article)'};
   res.writeHead(200,{'content-type':'text/event-stream'});
   const frame=(delta,finish=null)=>'data: '+JSON.stringify({id:'fixture-'+i,object:'chat.completion.chunk',created:1,model:'fixture',choices:[{index:0,delta,finish_reason:finish}]})+'\n\n';
+  if (i === 2) {
+   res.write(frame({role:'assistant',content:'## Live research\n\n- **Fixture**\n\nSee [the source'}));
+   continueMarkdown = () => res.write(frame({content:`](${base}/article)\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n\`\`\`js\nconst value = 2;`}));
+   finishMarkdown = () => res.end(frame({content:`\n\`\`\`\n\n${delta.content}`})+frame({},'stop')+'data: [DONE]\n\n');
+   return;
+  }
   res.write(frame({role:'assistant',...delta}));res.write(frame({},i===1?'tool_calls':'stop'));res.end('data: [DONE]\n\n');return;
  }
  res.setHeader('content-type','text/html; charset=utf-8');
@@ -144,12 +151,31 @@ try{
  await driver.wait(async()=>driver.executeScript("return !!document.querySelector('#xgoose-root').shadowRoot.querySelector('.panel.open')"),10000,'panel did not open');
  await (await shadow.findElement(By.css('.in-text'))).sendKeys('Read this page and summarize how xgoose works.');
  await (await shadow.findElement(By.css('.btn-send'))).click();
+ const liveMarkdown = () => driver.executeScript(`
+  const root=document.querySelector('#xgoose-root').shadowRoot;
+  const message=root.querySelector('.msg-ai');
+  return {heading:message?.querySelector('h2')?.textContent, strong:message?.querySelector('li strong')?.textContent,
+   text:message?.textContent, href:message?.querySelector('a')?.href, cell:message?.querySelector('td:last-child')?.textContent,
+   code:message?.querySelector('pre code')?.textContent, streaming:getComputedStyle(root.querySelector('.btn-stop')).display!=='none'};
+ `);
+ await driver.wait(async()=>(await liveMarkdown()).heading==='Live research', 20000, 'Markdown heading did not render while streaming');
+ const firstMarkdown = await liveMarkdown();
+ assert.equal(firstMarkdown.strong,'Fixture');
+ assert.match(firstMarkdown.text,/See \[the source/);
+ assert.equal(firstMarkdown.streaming,true);
+ continueMarkdown();
+ await driver.wait(async()=>(await liveMarkdown()).code==='const value = 2;', 20000, 'Markdown code did not render before stream completion');
+ const nextMarkdown = await liveMarkdown();
+ assert.equal(nextMarkdown.href,base+'/article');
+ assert.equal(nextMarkdown.cell,'2');
+ assert.equal(nextMarkdown.streaming,true);
+ finishMarkdown();
  await driver.wait(async()=>{
   const state=await driver.executeScript(`const r=document.querySelector('#xgoose-root')?.shadowRoot;return {done:r?.textContent.includes('Firefox research complete.'),error:r?.querySelector('.msg-err')?.textContent};`);
   if(state.error)throw new Error('Firefox conversation failed: '+state.error);
   return state.done;
  },60000,'AI streaming did not complete');
- console.log('page reading and streamed answer passed');
+ console.log('page reading and live Markdown passed');
  assert.equal(requests.length,2);assert.ok(requests[1].messages.some(m=>m.role==='tool'&&JSON.stringify(m).includes('Research the web')),'read_page did not return page content');
  await writeFile('artifacts/firefox-e2e/research.png',await driver.takeScreenshot(),'base64');
  // Global type-to-focus handlers see a shadow textarea as its DIV host.

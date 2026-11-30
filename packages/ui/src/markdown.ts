@@ -3,7 +3,11 @@
 // special `reply` / `reply to=#N` fence that becomes a one-click Post widget.
 
 export function renderMarkdown(text: string): string {
-  if (!text) return "";
+  return renderMarkdownBlocks(text).join("\n");
+}
+
+export function renderMarkdownBlocks(text: string, preview = false): string[] {
+  if (!text) return [];
   const lines = text.replace(/<br\s*\/?>/gi, "\n").split("\n");
   const blocks: string[] = [];
   let i = 0;
@@ -23,17 +27,21 @@ export function renderMarkdown(text: string): string {
       }
       i++;
       if (lang.startsWith("reply")) {
+        const replyBody = `<div class="reply-body">${codeLines.map((l) => esc(l)).join("<br>")}</div>`;
+        if (preview) {
+          blocks.push(`<div class="reply-block">${replyBody}</div>`);
+          continue;
+        }
         const raw = codeLines.join("\n");
         const replyTo = lang.match(/(?:^|\s)to=#(\d+)/)?.[1] || "";
         const replyLabel = replyTo
           ? `<span class="reply-to">replying to #${esc(replyTo)}</span>`
           : "";
-        const replyBody = codeLines.map((l) => esc(l)).join("<br>");
         blocks.push(
           `<div class="reply-block" data-raw="${escAttr(raw)}"${
             replyTo ? ` data-reply-to="${escAttr(replyTo)}"` : ""
           }>` +
-            `<div class="reply-body">${replyBody}</div>` +
+            replyBody +
             `<div class="reply-footer">${replyLabel}<button class="reply-post-btn">Post</button></div>` +
             "</div>",
         );
@@ -129,7 +137,7 @@ export function renderMarkdown(text: string): string {
     }
     blocks.push(`<p>${paraLines.map((l) => inline(l)).join("<br>")}</p>`);
   }
-  return blocks.join("\n");
+  return blocks;
 }
 
 function isTableStart(lines: string[], index: number): boolean {

@@ -1,8 +1,8 @@
 // ==XGooseSkill==
 // @name bilibili
 // @namespace bilibili
-// @version 0.1.0
-// @description B站原生 API：WBI 签名搜索、视频、用户投稿、评论与楼中楼、热门排行、分P字幕、收藏夹和动态；保留原始游标及完整文本。
+// @version 0.2.1
+// @description B站原生 API：搜索、视频、评论、热门排行、分P字幕、收藏夹、观看历史、关注列表和动态。默认精简结果，支持按需获取原始数据。
 // @match https://www.bilibili.com/*
 // @match https://search.bilibili.com/*
 // @match https://space.bilibili.com/*
@@ -95,25 +95,30 @@ function md5(text) {
 // <stdin>
 var bvid = z.string().regex(/^BV[0-9A-Za-z]{10}$/);
 var size = z.number().int().min(1).max(50).default(20);
+var includeRaw = z.boolean().default(false).describe("Include the original API data in raw.");
 var mixinOrder = [46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13, 37, 48, 7, 16, 24, 55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4, 22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52];
-function onBili() {
-  onSite(["www.bilibili.com", "search.bilibili.com", "space.bilibili.com", "api.bilibili.com"]);
-}
 async function wire(path, params = {}) {
-  onBili();
+  onSite(["www.bilibili.com", "search.bilibili.com", "space.bilibili.com", "api.bilibili.com"]);
   const url = new URL(path, "https://api.bilibili.com");
-  for (const [key, value] of Object.entries(params)) if (value !== void 0) url.searchParams.set(key, String(value));
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== void 0) url.searchParams.set(key, String(value));
+  }
   return request(url.href.replace(/\+/g, "%20"), { credentials: "include" });
 }
 function data(payload) {
   if (!payload || !Object.hasOwn(payload, "code")) throw Error("Bilibili API envelope is missing code.");
-  if (Number(payload.code) !== 0) throw Error(`Bilibili: ${payload.message ?? payload.msg ?? "request rejected"} (${payload.code})`);
+  if (Number(payload.code) !== 0) {
+    const error = new Error(`Bilibili: ${payload.message ?? payload.msg ?? "request rejected"} (${payload.code})`);
+    error.bilibiliCode = Number(payload.code);
+    throw error;
+  }
   if (!Object.hasOwn(payload, "data")) throw Error("Bilibili API envelope is missing data.");
   return payload.data;
 }
 async function api(path, params = {}, signed = false) {
   if (signed) {
-    const nav = await wire("/x/web-interface/nav"), image = nav.data?.wbi_img;
+    const nav = await wire("/x/web-interface/nav");
+    const image = nav.data?.wbi_img;
     const key = (url) => {
       try {
         return new URL(url).pathname.split("/").pop().split(".")[0];
@@ -124,47 +129,365 @@ async function api(path, params = {}, signed = false) {
     const raw = key(image?.img_url) + key(image?.sub_url);
     if (!/^[a-f0-9]{64}$/i.test(raw)) throw Error("Bilibili nav did not supply valid WBI signing keys.");
     const mixin = mixinOrder.map((index) => raw[index]).join("").slice(0, 32);
-    params = Object.fromEntries(Object.entries({ ...params, wts: Math.floor(Date.now() / 1e3) }).filter(([, v]) => v !== void 0).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([k, v]) => [k, String(v).replace(/[!'()*]/g, "")]));
+    params = Object.fromEntries(Object.entries({ ...params, wts: Math.floor(Date.now() / 1e3) }).filter(([, value]) => value !== void 0).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([key2, value]) => [key2, String(value).replace(/[!'()*]/g, "")]));
     const query = new URLSearchParams(params).toString().replace(/\+/g, "%20");
     params.w_rid = md5(query + mixin);
   }
   return data(await wire(path, params));
 }
-function tool2(summary, input, handler, examples = []) {
-  if (!examples.length) {
-    const values = { bvid: "BV1xx411c7mD", query: "\u4EBA\u5DE5\u667A\u80FD", uid: "2", aid: "170001", root: "123", folderId: "123", url: "https://aisubtitle.hdslb.com/example.json" };
-    const args = Object.fromEntries(Object.entries(input.shape).filter(([, v]) => !v.safeParse(void 0).success).map(([key]) => [key, values[key]]));
-    examples = [{ args: input.parse(args), returns: "Use actual IDs and CDN URLs returned by prior reads." }];
-  }
-  return tool(summary, input, handler, examples);
+function tool2(operation, summary, schema, handler) {
+  const input = schema.extend({ includeRaw });
+  const values = { bvid: "BV1xx411c7mD", query: "\u4EBA\u5DE5\u667A\u80FD", uid: "2", aid: "170001", root: "123", folderId: "123", url: "https://aisubtitle.hdslb.com/example.json" };
+  const args = Object.fromEntries(Object.entries(input.shape).filter(([, value]) => !value.safeParse(void 0).success).map(([key]) => [key, values[key]]));
+  return tool(summary, input, async (options) => {
+    try {
+      return await handler(options);
+    } catch (error) {
+      const status = { "-101": "login_required", "-403": "permission_denied", "-509": "rate_limited", 22115: "permission_denied" }[error.bilibiliCode] ?? error.code;
+      if (["login_required", "permission_denied", "rate_limited", "challenge_required"].includes(status)) {
+        return { site: "bilibili", operation, status, code: error.bilibiliCode ?? error.status, message: error.message };
+      }
+      throw error;
+    }
+  }, [{ args, returns: "Bilibili source data with IDs and pagination where available." }]);
 }
-var read = (operation, path, schema, params, signed = false) => tool2(`Read ${operation} from the native API, keeping full source data and pagination.`, schema, async (args) => result("bilibili", operation, await api(path, params(args), signed), { method: signed ? "native-wbi-api" : "native-api" }));
-var stdin_default = defineSkill({
-  search: read("search", "/x/web-interface/wbi/search/type", z.object({ query: z.string().min(1), type: z.enum(["video", "bili_user", "media_bangumi", "media_ft"]).default("video"), page, order: z.enum(["totalrank", "click", "pubdate", "dm", "stow"]).default("totalrank") }), (a) => ({ keyword: a.query, search_type: a.type, page: a.page, order: a.order }), true),
-  getVideo: read("getVideo", "/x/web-interface/view", z.object({ bvid }), (a) => ({ bvid: a.bvid })),
-  getPopular: read("getPopular", "/x/web-interface/popular", z.object({ page, limit: size }), (a) => ({ pn: a.page, ps: a.limit })),
-  getRanking: read("getRanking", "/x/web-interface/ranking/v2", z.object({ category: z.number().int().nonnegative().default(0) }), (a) => ({ rid: a.category, type: "all" })),
-  getUser: read("getUser", "/x/space/wbi/acc/info", z.object({ uid: id }), (a) => ({ mid: a.uid }), true),
-  getUserVideos: read("getUserVideos", "/x/space/wbi/arc/search", z.object({ uid: id, page, limit: size, order: z.enum(["pubdate", "click", "stow"]).default("pubdate") }), (a) => ({ mid: a.uid, pn: a.page, ps: a.limit, order: a.order }), true),
-  getComments: read("getComments", "/x/v2/reply/main", z.object({ aid: id, cursor: z.number().int().nonnegative().optional(), mode: z.union([z.literal(2), z.literal(3)]).default(3), limit: size }), (a) => ({ type: 1, oid: a.aid, next: a.cursor, mode: a.mode, ps: a.limit }), true),
-  getReplies: read("getReplies", "/x/v2/reply/reply", z.object({ aid: id, root: id, page, limit: size }), (a) => ({ type: 1, oid: a.aid, root: a.root, pn: a.page, ps: a.limit })),
-  getSubtitleTracks: tool2("Read subtitle tracks for an exact video part; page is 1-based and selects that part\u2019s actual CID.", z.object({ bvid, page }), async (args) => {
-    const video = await api("/x/web-interface/view", { bvid: args.bvid }), parts = video.pages?.filter((part) => Number(part.page) === args.page) ?? [];
-    if (parts.length !== 1 || !parts[0].cid) throw Error(`Video part ${args.page} was missing or ambiguous.`);
-    return result("bilibili", "getSubtitleTracks", await api("/x/player/wbi/v2", { bvid: args.bvid, cid: parts[0].cid }, true), { cid: parts[0].cid, page: args.page });
-  }),
-  getSubtitle: tool2("Read one supplied Bilibili subtitle CDN JSON URL, preserving every segment\u2019s original timestamps and text.", z.object({ url: z.string().url() }), async ({ url }) => {
-    const u = new URL(url);
-    if (u.protocol !== "https:" || !/(^|\.)hdslb\.com$/.test(u.hostname) || u.username || u.password) throw Error("Expected an HTTPS hdslb.com subtitle URL returned by getSubtitleTracks.");
-    const raw = await request(u.href, { credentials: "omit" }), segments = Array.isArray(raw) ? raw : raw.body;
-    if (!Array.isArray(segments) || segments.some((s) => !Number.isFinite(s.from) || !Number.isFinite(s.to) || typeof s.content !== "string")) throw Error("Subtitle response is missing timed text segments.");
-    return result("bilibili", "getSubtitle", segments, { url: u.href });
-  }),
-  getFavoriteFolders: read("getFavoriteFolders", "/x/v3/fav/folder/created/list-all", z.object({ uid: id }), (a) => ({ up_mid: a.uid })),
-  getFavoriteItems: read("getFavoriteItems", "/x/v3/fav/resource/list", z.object({ folderId: id, page, limit: size }), (a) => ({ media_id: a.folderId, pn: a.page, ps: a.limit, order: "mtime", type: 0, tid: 0 })),
-  getDynamics: read("getDynamics", "/x/polymer/web-dynamic/v1/feed/all", z.object({ offset: z.string().optional() }), (a) => ({ offset: a.offset })),
-  getUserDynamics: read("getUserDynamics", "/x/polymer/web-dynamic/v1/feed/space", z.object({ uid: id, offset: z.string().optional() }), (a) => ({ host_mid: a.uid, offset: a.offset }))
-}, { instructions: "Pass exact BVIDs and string IDs. getVideo supplies aid and pages[].cid. Native comments, feeds and favorite lists use different pagination fields; preserve each returned cursor. getUserVideos does not guarantee a like field: absence means unknown, not zero. Subtitle login flags and access errors remain visible. No cookies or signing keys are returned, no browser driver or Node crypto is required." });
-export {
-  stdin_default as default
-};
+function output(operation, raw, project, options, extra) {
+  return result("bilibili", operation, raw == null ? raw : project(raw), {
+    ...extra,
+    ...options.includeRaw ? { raw } : {}
+  });
+}
+function read(operation, summary, path, schema, params, project, signed = false) {
+  return tool2(operation, summary, schema, async (options) => output(
+    operation,
+    await api(path, params(options), signed),
+    project,
+    options,
+    { method: signed ? "native-wbi-api" : "native-api" }
+  ));
+}
+function pick(row, fields) {
+  return Object.fromEntries(fields.filter((key) => Object.hasOwn(row, key)).map((key) => [key, row[key]]));
+}
+var select = (...fields) => (row) => pick(row, fields);
+var sourceUser = select("mid", "name", "uname");
+var videoUrl = (bv, aid) => bv ? `https://www.bilibili.com/video/${bv}` : aid ? `https://www.bilibili.com/video/av${aid}` : void 0;
+var profileUrl = (uid) => uid ? `https://space.bilibili.com/${uid}` : void 0;
+var webUrl = (value) => /^(?:https?:)?\/\//i.test(value ?? "") ? value.replace(/^\/\//, "https://") : void 0;
+async function accountId(uid) {
+  if (uid !== void 0) return uid;
+  const account = data(await wire("/x/web-interface/nav"));
+  if (account?.mid == null) throw Error("Bilibili nav did not return the signed-in account ID.");
+  return account.mid;
+}
+function preview(row, key, limit2) {
+  const text = row[key];
+  if (typeof text !== "string" || text.length <= limit2) return pick(row, [key]);
+  const chars = Array.from(text);
+  return chars.length <= limit2 ? { [key]: text } : { [key]: chars.slice(0, limit2).join(""), complete: false };
+}
+function searchRow(row) {
+  const title = row.title?.replace(/<\/?em\b[^>]*>/gi, "");
+  if (row.type === "bili_user") return {
+    ...pick(row, ["type", "mid", "uname", "fans", "videos", "level", "upic"]),
+    ...preview(row, "usign", 240),
+    url: profileUrl(row.mid)
+  };
+  if (row.type === "media_bangumi" || row.type === "media_ft") return {
+    ...pick(row, ["type", "media_id", "season_id", "cover", "areas", "styles", "pubtime", "index_show", "media_score"]),
+    ...preview(row, "desc", 240),
+    title,
+    url: row.url || row.goto_url
+  };
+  return {
+    ...pick(row, ["type", "aid", "bvid", "author", "mid", "pic", "pubdate", "duration", "play", "like", "danmaku", "favorites"]),
+    ...preview(row, "description", 240),
+    title,
+    arcurl: row.arcurl || videoUrl(row.bvid, row.aid)
+  };
+}
+function searchPage(raw) {
+  if (raw.v_voucher && !Array.isArray(raw.result)) {
+    throw Object.assign(new Error("Bilibili search requires verification."), { code: "challenge_required", bilibiliCode: 0 });
+  }
+  return {
+    ...pick(raw, ["page", "pagesize", "numPages", "numResults", "next", "suggest_keyword"]),
+    result: raw.result?.map(searchRow) ?? raw.result
+  };
+}
+function videoRow(row, descriptionLimit) {
+  return {
+    ...pick(row, ["aid", "bvid", "cid", "title", "pic", "pubdate", "ctime", "duration", "tname", "videos", "stat", "short_link_v2"]),
+    ...preview(row, "desc", descriptionLimit),
+    owner: row.owner && sourceUser(row.owner),
+    url: videoUrl(row.bvid, row.aid)
+  };
+}
+function videoDetail(row) {
+  return { ...videoRow(row, 1600), pages: row.pages?.map(select("cid", "page", "part", "duration")) ?? row.pages };
+}
+function commentRow(row, withReplies) {
+  const rpid = row.rpid_str ?? String(row.rpid);
+  return {
+    ...pick(row, ["rpid", "root", "root_str", "parent", "parent_str", "ctime", "like", "rcount"]),
+    rpid_str: rpid,
+    url: row.oid && `${videoUrl(null, row.oid)}#reply${rpid}`,
+    member: row.member && sourceUser(row.member),
+    content: row.content && {
+      ...preview(row.content, "message", 500),
+      pictures: row.content.pictures?.map(select("img_src", "img_width", "img_height"))
+    },
+    replies: withReplies ? row.replies?.map((reply) => commentRow(reply, false)) ?? row.replies : void 0
+  };
+}
+function comments(raw) {
+  return {
+    ...pick(raw, ["cursor", "page", "pagination_reply"]),
+    replies: raw.replies?.map((row) => commentRow(row, true)) ?? raw.replies,
+    hots: raw.hots?.map((row) => commentRow(row, false)) ?? raw.hots,
+    top_replies: raw.top_replies?.map((row) => commentRow(row, false)) ?? raw.top_replies,
+    top: raw.top && Object.fromEntries(Object.entries(raw.top).map(([kind, row]) => [kind, row && commentRow(row, false)])),
+    upper: raw.upper && { top: raw.upper.top && commentRow(raw.upper.top, false) },
+    root: raw.root && commentRow(raw.root, false)
+  };
+}
+function favoriteRow(row) {
+  return {
+    ...pick(row, ["id", "bvid", "title", "type", "attr", "cover", "duration", "pubtime", "fav_time"]),
+    ...preview(row, "intro", 240),
+    upper: row.upper && sourceUser(row.upper),
+    cnt_info: row.cnt_info && pick(row.cnt_info, ["play", "collect", "danmaku"]),
+    url: videoUrl(row.bvid) ?? webUrl(row.link)
+  };
+}
+function historyRow(row) {
+  const history = row.history && pick(row.history, ["oid", "bvid", "cid", "page", "part", "business", "epid"]);
+  let url = row.uri || (history?.business === "archive" ? videoUrl(history.bvid, history.oid) : void 0);
+  if (!row.uri && url && history.page > 1) url += `?p=${history.page}`;
+  return {
+    ...pick(row, ["title", "author_name", "author_mid", "view_at", "duration", "progress", "tag_name"]),
+    history,
+    url
+  };
+}
+function dynamicRow(row, withOriginal = true) {
+  const author = row.modules?.module_author;
+  const detail = row.modules?.module_dynamic;
+  const major = detail?.major;
+  const opus = major?.opus;
+  const liveContent = major?.live_rcmd?.content;
+  const card = liveContent ? JSON.parse(liveContent)?.live_play_info : major?.archive ?? major?.article ?? major?.pgc ?? major?.common ?? (opus?.title || opus?.jump_url ? opus : void 0);
+  return {
+    ...pick(row, ["id_str", "type"]),
+    url: row.id_str && `https://www.bilibili.com/opus/${row.id_str}`,
+    author: author && pick(author, ["mid", "name", "pub_ts", "pub_time"]),
+    ...preview({ text: detail?.desc?.text ?? opus?.summary?.text }, "text", 1e3),
+    card: card && {
+      ...pick(card, ["aid", "bvid", "room_id", "title", "cover", "duration_text"]),
+      ...preview(card, "desc", 240),
+      jump_url: webUrl(card.jump_url ?? card.link) ?? (card.room_id ? `https://live.bilibili.com/${card.room_id}` : void 0)
+    },
+    images: (opus?.pics ?? major?.draw?.items)?.map((image) => image.url ?? image.src),
+    original: withOriginal && row.orig ? dynamicRow(row.orig, false) : void 0
+  };
+}
+var dynamicPage = (raw) => ({ ...pick(raw, ["offset", "has_more"]), items: raw.items?.map((row) => dynamicRow(row)) ?? raw.items });
+var folderSummary = select("id", "fid", "mid", "title", "media_count", "attr", "fav_state");
+var historySize = z.number().int().min(1).max(30);
+var historyCursor = z.object({ max: z.number().int().nonnegative(), view_at: z.number().int().nonnegative(), business: z.string(), ps: historySize.optional() });
+export default defineSkill({
+  search: read(
+    "search",
+    "Search videos, UP \u4E3B, series or films. Use numPages to continue.",
+    "/x/web-interface/wbi/search/type",
+    z.object({
+      query: z.string().min(1),
+      type: z.enum(["video", "bili_user", "media_bangumi", "media_ft"]).default("video"),
+      page,
+      order: z.enum(["totalrank", "click", "pubdate", "dm", "stow"]).default("totalrank")
+    }),
+    (a) => ({ keyword: a.query, search_type: a.type, page: a.page, order: a.order }),
+    searchPage,
+    true
+  ),
+  getVideo: read(
+    "getVideo",
+    "Read video details, statistics and part CIDs by BVID.",
+    "/x/web-interface/view",
+    z.object({ bvid }),
+    (a) => ({ bvid: a.bvid }),
+    videoDetail
+  ),
+  getPopular: read(
+    "getPopular",
+    "List popular videos by page.",
+    "/x/web-interface/popular",
+    z.object({ page, limit: size }),
+    (a) => ({ pn: a.page, ps: a.limit }),
+    (raw) => ({ no_more: raw.no_more, list: raw.list?.map((row) => videoRow(row, 240)) ?? raw.list })
+  ),
+  getRanking: read(
+    "getRanking",
+    "List ranked videos for a category.",
+    "/x/web-interface/ranking/v2",
+    z.object({ category: z.number().int().nonnegative().default(0) }),
+    (a) => ({ rid: a.category, type: "all" }),
+    (raw) => ({ note: raw.note, list: raw.list?.map((row) => videoRow(row, 240)) ?? raw.list })
+  ),
+  getUser: tool2(
+    "getUser",
+    "Read an UP \u4E3B profile by UID, with the profile URL, signature and available counts.",
+    z.object({ uid: id }),
+    async (options) => {
+      const uid = options.uid.replace(/^0+(?=\d)/, "");
+      const row = await api("/x/space/wbi/acc/info", { mid: uid }, true);
+      const url = profileUrl(uid);
+      if (!row || String(row.mid) !== uid) {
+        return { site: "bilibili", operation: "getUser", status: "profile_identity_mismatch", uid, url };
+      }
+      return output("getUser", row, (profile) => ({
+        ...pick(profile, ["mid", "name", "sex", "face", "level", "birthday", "official", "fans", "follower", "following"]),
+        ...preview(profile, "sign", 500),
+        url,
+        stat: {
+          follower: profile.stat?.follower ?? profile.relation?.follower ?? profile.follower ?? profile.fans ?? null,
+          following: profile.stat?.following ?? profile.relation?.following ?? profile.following ?? null
+        },
+        relation: profile.relation && pick(profile.relation, ["follower", "following"])
+      }), options, { method: "native-wbi-api" });
+    }
+  ),
+  getUserVideos: read(
+    "getUserVideos",
+    "List an UP \u4E3B\u2019s uploads with the total count and page metadata.",
+    "/x/space/wbi/arc/search",
+    z.object({ uid: id, page, limit: size, order: z.enum(["pubdate", "click", "stow"]).default("pubdate") }),
+    (a) => ({ mid: a.uid, pn: a.page, ps: a.limit, order: a.order }),
+    (raw) => ({
+      page: raw.page,
+      list: raw.list && { vlist: raw.list.vlist?.map((row) => ({
+        ...pick(row, ["aid", "bvid", "mid", "author", "title", "pic", "created", "length", "play", "like", "comment", "video_review"]),
+        ...preview(row, "description", 240),
+        url: videoUrl(row.bvid, row.aid)
+      })) ?? raw.list.vlist }
+    }),
+    true
+  ),
+  getComments: read(
+    "getComments",
+    "Read regular, hot and pinned video comments by aid. Continue with cursor.next or open a thread with getReplies.",
+    "/x/v2/reply/main",
+    z.object({ aid: id, cursor: z.number().int().nonnegative().optional(), mode: z.union([z.literal(2), z.literal(3)]).default(3), limit: size }),
+    (a) => ({ type: 1, oid: a.aid, next: a.cursor, mode: a.mode, ps: a.limit }),
+    comments,
+    true
+  ),
+  getReplies: read(
+    "getReplies",
+    "Read replies in a comment thread by video aid and root comment ID.",
+    "/x/v2/reply/reply",
+    z.object({ aid: id, root: id, page, limit: size }),
+    (a) => ({ type: 1, oid: a.aid, root: a.root, pn: a.page, ps: a.limit }),
+    comments
+  ),
+  getSubtitleTracks: tool2(
+    "getSubtitleTracks",
+    "Find subtitle tracks for a 1-based video part.",
+    z.object({ bvid, page }),
+    async (options) => {
+      const video = await api("/x/web-interface/view", { bvid: options.bvid });
+      const parts = video.pages?.filter((part) => Number(part.page) === options.page) ?? [];
+      if (parts.length !== 1 || !parts[0].cid) throw Error(`Video part ${options.page} was missing or ambiguous.`);
+      const { cid } = parts[0];
+      const raw = await api("/x/player/wbi/v2", { bvid: options.bvid, cid }, true);
+      return output("getSubtitleTracks", raw, (row) => ({
+        ...pick(row, ["need_login_subtitle", "login_mid"]),
+        subtitle: row.subtitle && { subtitles: row.subtitle.subtitles?.map((track) => ({
+          ...pick(track, ["id", "id_str", "lan", "lan_doc", "ai_type", "ai_status"]),
+          subtitle_url: track.subtitle_url?.replace(/^\/\//, "https://")
+        })) ?? row.subtitle.subtitles }
+      }), options, { cid, page: options.page });
+    }
+  ),
+  getSubtitle: tool2(
+    "getSubtitle",
+    "Read all timed text segments from a Bilibili subtitle CDN URL.",
+    z.object({ url: z.string().url() }),
+    async (options) => {
+      const u = new URL(options.url);
+      if (u.protocol !== "https:" || !/(^|\.)hdslb\.com$/.test(u.hostname) || u.username || u.password) {
+        throw Error("Expected an HTTPS hdslb.com subtitle URL returned by getSubtitleTracks.");
+      }
+      const raw = await request(u.href, { credentials: "omit" });
+      const segments = Array.isArray(raw) ? raw : raw.body;
+      if (!Array.isArray(segments) || segments.some((s) => !Number.isFinite(s.from) || !Number.isFinite(s.to) || typeof s.content !== "string")) {
+        throw Error("Subtitle response is missing timed text segments.");
+      }
+      return output("getSubtitle", raw, () => segments.map(select("from", "to", "content", "location")), options, { url: u.href });
+    }
+  ),
+  getFavoriteFolders: tool2(
+    "getFavoriteFolders",
+    "List created favorite folders. Omit uid for the signed-in account.",
+    z.object({ uid: id.optional() }),
+    async (options) => {
+      const raw = await api("/x/v3/fav/folder/created/list-all", { up_mid: await accountId(options.uid) });
+      return output("getFavoriteFolders", raw, (row) => ({
+        count: row.count,
+        list: row.list?.map(folderSummary) ?? row.list,
+        season: Array.isArray(row.season) ? row.season.map(folderSummary) : row.season
+      }), options, { method: "native-api" });
+    }
+  ),
+  getFavoriteItems: read(
+    "getFavoriteItems",
+    "List favorite videos by folder ID and page. Bilibili accepts up to 40 items per page.",
+    "/x/v3/fav/resource/list",
+    z.object({ folderId: id.or(z.number().int().positive().safe()), page, limit: z.number().int().min(1).max(40).default(20) }),
+    (a) => ({ media_id: a.folderId, pn: a.page, ps: a.limit, platform: "web", order: "mtime", type: 0, tid: 0 }),
+    (raw) => ({ info: raw.info && folderSummary(raw.info), has_more: raw.has_more, medias: raw.medias?.map(favoriteRow) ?? raw.medias })
+  ),
+  getHistory: read(
+    "getHistory",
+    "Read the signed-in account\u2019s video watch history. Pass data.cursor back for the next page.",
+    "/x/web-interface/history/cursor",
+    z.object({ limit: historySize.optional(), cursor: historyCursor.optional() }),
+    (a) => ({ type: "archive", ps: a.limit ?? a.cursor?.ps ?? 20, max: a.cursor?.max ?? 0, view_at: a.cursor?.view_at ?? 0, business: a.cursor?.business ?? "archive" }),
+    (raw) => ({ cursor: raw.list?.length ? raw.cursor ?? null : null, list: raw.list?.map(historyRow) ?? raw.list })
+  ),
+  getFollowings: tool2(
+    "getFollowings",
+    "List followed accounts. Omit uid for the signed-in account; continue with data.nextPage.",
+    z.object({ uid: id.optional(), page, limit: size }),
+    async (options) => {
+      const { page: page2, limit: limit2 } = options;
+      const raw = await api("/x/relation/followings", { vmid: await accountId(options.uid), pn: page2, ps: limit2, order: "desc", order_type: "attention" });
+      return output("getFollowings", raw, (row) => ({
+        total: row.total,
+        page: page2,
+        nextPage: row.list?.length && page2 * limit2 < row.total ? page2 + 1 : null,
+        list: row.list?.map((account) => ({
+          ...pick(account, ["mid", "uname", "mtime", "official_verify"]),
+          ...preview(account, "sign", 240),
+          url: profileUrl(account.mid)
+        })) ?? row.list
+      }), options, { method: "native-api" });
+    }
+  ),
+  getDynamics: read(
+    "getDynamics",
+    "Read the signed-in dynamic feed. Continue with offset when has_more is true.",
+    "/x/polymer/web-dynamic/v1/feed/all",
+    z.object({ offset: z.string().optional() }),
+    (a) => ({ offset: a.offset }),
+    dynamicPage
+  ),
+  getUserDynamics: read(
+    "getUserDynamics",
+    "Read an UP \u4E3B\u2019s dynamic feed by UID and offset.",
+    "/x/polymer/web-dynamic/v1/feed/space",
+    z.object({ uid: id, offset: z.string().optional() }),
+    (a) => ({ host_mid: a.uid, offset: a.offset }),
+    dynamicPage
+  )
+}, { instructions: "Results under data retain IDs, dates, links and native pagination fields. Use includeRaw:true for the original API data or full text when complete:false marks a preview. getVideo gives the aid for comments and pages[].cid for video parts. For the signed-in account, call getFavoriteFolders() and pass data.list[].id as folderId to getFavoriteItems. getHistory lists watched videos newest first. Pass data.cursor back until it is null. progress is in seconds and -1 means finished. getFollowings lists followed accounts. Keep the same page size when paging. Use bili_user search results with the same UID for follower counts when the profile omits them. A profile signature belongs to the UID and profile URL in that result. If the uploads API denies access, search by UP \u4E3B name and filter by mid for matching indexed videos. Cite Bilibili source URLs." });

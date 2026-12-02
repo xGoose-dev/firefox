@@ -156,6 +156,7 @@ export function openShareSheet(panel: HTMLElement, request: ShareSheetRequest): 
     imageUrl = image ? URL.createObjectURL(image) : "";
     picture.hidden = !image;
     if (image) picture.src = imageUrl;
+    else picture.removeAttribute("src");
     preview.removeAttribute("aria-busy");
     copy.disabled = submit.disabled = !image;
     return image;

@@ -601,7 +601,7 @@ export const PANEL_CSS = `
   border:1px solid var(--border);border-radius:10px;background:var(--bg-input);
 }
 .share-preview[aria-busy="true"]{opacity:.6}
-.share-preview-image{display:block;width:100%;height:auto}
+.share-preview-image:not([hidden]){display:block;width:100%;height:auto}
 .share-preview-error{margin:0;color:var(--err-text,var(--text-strong));font-size:var(--fs-sm)}
 .share-adjust{flex:0 0 auto}
 .share-adjust summary{padding:6px 0;color:var(--text-muted);font-size:var(--fs-sm);font-weight:600;cursor:pointer}

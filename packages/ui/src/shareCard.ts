@@ -338,9 +338,11 @@ function placeWork(ctx: CanvasRenderingContext2D, flow: Flow, text: string, scal
 function columnWidths(natural: number[], narrowest: number): number[] {
   const total = natural.reduce((sum, width) => sum + width, 0);
   if (total <= MEASURE) return natural.map(width => width * MEASURE / total);
-  const fair = MEASURE / natural.length;
-  const narrow = natural.reduce((sum, width) => sum + (width <= fair ? width : 0), 0);
-  return natural.map(width => width <= fair ? width : Math.max(narrowest, width * (MEASURE - narrow) / (total - narrow)));
+  const minimum = Math.min(narrowest, MEASURE / natural.length);
+  const remaining = MEASURE - minimum * natural.length;
+  const extra = natural.map(width => Math.max(0, width - minimum));
+  const extraTotal = extra.reduce((sum, width) => sum + width, 0);
+  return extra.map(width => minimum + width * remaining / extraTotal);
 }
 
 function placeTable(
@@ -550,7 +552,7 @@ export function renderShareCard(
   // The sources always fit: their space is set aside before the answer is placed.
   const minScale = MIN_BODY_FONT / (TEXT.paragraph.size * textScale);
   const logicalLimit = Math.min(MAX_HEIGHT / minScale, MAX_PIXELS / (WIDTH * minScale ** 2));
-  const flow: Flow = { y: BODY_TOP, limit: logicalLimit - FOOTER_HEIGHT - 130 - sourcesSpace, paints: [], truncated: card.truncated };
+  const flow: Flow = { y: BODY_TOP, limit: logicalLimit - FOOTER_HEIGHT - 130 - sourcesSpace, paints: [], truncated: false };
   let previous: Kind | null = null;
   for (const block of card.blocks) {
     const top = flow.y;
@@ -561,7 +563,7 @@ export function renderShareCard(
     else previous = block.kind;
     if (flow.truncated) break;
   }
-  if (flow.truncated) {
+  if (flow.truncated || card.truncated) {
     const top = flow.y + 30;
     flow.paints.push(c => {
       c.font = fontOf(25, 600);

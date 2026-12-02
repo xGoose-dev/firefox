@@ -570,8 +570,7 @@ async function bootstrap(): Promise<void> {
     void refreshHistory();
   });
   // Every finished answer can be shared as an image.
-  const offerShare = (bubble: AssistantBubbleHandle, reply: object, origin: AnswerOrigin) => {
-    answerOrigins.set(reply, origin);
+  const offerShare = (bubble: AssistantBubbleHandle, reply: ShareTranscriptMessage) => {
     bubble.offerShare(answer => {
       const { turns, selectedIndex } = collectShareTurns(conversationMessages, reply, answer);
       panel.openShareSheet({
@@ -607,9 +606,7 @@ async function bootstrap(): Promise<void> {
     conversationUsage = convo.usage
       ? { ...EMPTY_USAGE, ...convo.usage }
       : { ...EMPTY_USAGE };
-    // A saved conversation records only its latest page and time.
-    const saved = { site: shareSite(convo.origin), at: convo.updatedAt };
-    toolCards = replayConversation(panel, conversationMessages, (bubble, reply) => offerShare(bubble, reply, saved));
+    toolCards = replayConversation(panel, conversationMessages, offerShare);
     replayTodosFromMessages(conversationMessages);
     panel.setStatus(`Loaded: ${convo.title}`);
     panel.setUsage(conversationUsage);
@@ -1023,11 +1020,18 @@ async function bootstrap(): Promise<void> {
         inFlight = null;
       } else if (response?.messages) {
         renderMissingToolCardsFromMessages(response.messages, toolCards);
-        conversationMessages.push(...response.messages);
         const reply = response.messages.at(-1);
-        if (assistantBubble && reply?.role === "assistant" && !response.reachedStepLimit && !turnErrorDisplay &&
-            !abortController.signal.aborted && !peers.waiting && cleanAssistantText(inFlight?.fullText ?? "").trim()) {
-          offerShare(assistantBubble, reply, { site: shareSite(location.href), at: Date.now() });
+        if (reply?.role === "assistant") {
+          const completed = assistantBubble && !response.reachedStepLimit && !turnErrorDisplay &&
+            !abortController.signal.aborted && !peers.waiting && cleanAssistantText(inFlight?.fullText ?? "").trim();
+          const savedReply = {
+            ...reply,
+            xgooseShareOrigin: completed ? { site: shareSite(location.href), at: Date.now() } : null,
+          };
+          conversationMessages.push(...response.messages.slice(0, -1), savedReply);
+          if (assistantBubble && completed) offerShare(assistantBubble, savedReply);
+        } else {
+          conversationMessages.push(...response.messages);
         }
         setModelContext(response.modelContext);
         // AI SDK already gave us a canonical message list; the partial
@@ -1503,7 +1507,9 @@ function sanitizeMessages(messages: any[]): {
         }
       }
       pending = next;
-      out.push(msg);
+      // Sharing metadata is used only when displaying the saved transcript.
+      const { xgooseShareOrigin: _shareOrigin, ...providerMessage } = msg;
+      out.push(providerMessage);
     } else if (msg.role === "tool") {
       if (!pending) {
         healed++;
@@ -1593,7 +1599,7 @@ function replayTodosFromMessages(messages: any[]): void {
 function replayConversation(
   panel: Panel,
   messages: any[],
-  offerShare: (bubble: AssistantBubbleHandle, reply: object) => void,
+  offerShare: (bubble: AssistantBubbleHandle, reply: ShareTranscriptMessage) => void,
 ): Map<string, ReturnType<Panel["addToolCard"]>> {
   panel.clear();
   // Tool results live in a separate `{role:'tool', content:[{type:'tool-result',
@@ -1604,8 +1610,8 @@ function replayConversation(
   const cardsByCallId = new Map<string, ReturnType<Panel["addToolCard"]>>();
   // Consecutive assistant text (an answer continued after the output cap)
   // shares one bubble; any other element in between starts a new one.
-  let openBubble: { bubble: ReturnType<Panel["addAssistantBubble"]>; text: string; reply: object } | null = null;
-  const appendAssistantText = (text: string, reply: object): void => {
+  let openBubble: { bubble: ReturnType<Panel["addAssistantBubble"]>; text: string; reply: ShareTranscriptMessage } | null = null;
+  const appendAssistantText = (text: string, reply: ShareTranscriptMessage): void => {
     openBubble ??= { bubble: panel.addAssistantBubble(), text: "", reply };
     openBubble.reply = reply;
     openBubble.text += text;
@@ -1613,9 +1619,10 @@ function replayConversation(
     openBubble.bubble.finalize();
   };
 
-  // Text that is still open when the turn ends was its answer.
+  // Older transcripts have no completion marker. Keep sharing their final
+  // visible text, while suppressing known drafts from interrupted new turns.
   const offerOpenAnswer = (): void => {
-    if (openBubble) offerShare(openBubble.bubble, openBubble.reply);
+    if (openBubble && openBubble.reply.xgooseShareOrigin !== null) offerShare(openBubble.bubble, openBubble.reply);
   };
 
   for (const msg of messages) {
@@ -1763,7 +1770,7 @@ function buildCapturedAssistantTurn(args: {
     });
   }
   if (assistantContent.length) {
-    out.push({ role: "assistant", content: assistantContent });
+    out.push({ role: "assistant", content: assistantContent, xgooseShareOrigin: null });
   }
   const toolContent: any[] = [];
   for (const [callId, res] of toolOutputs) {
@@ -1795,8 +1802,12 @@ function buildCapturedAssistantTurn(args: {
 
 const SHARE_FILENAME = "xgoose-share.png";
 type AnswerOrigin = { site: string; at: number };
-/** Where and when each shareable answer was written, kept beside the transcript. */
-const answerOrigins = new WeakMap<object, AnswerOrigin>();
+type ShareTranscriptMessage = {
+  role: string;
+  content: unknown;
+  /** Missing on legacy replies, null for drafts, recorded for completed answers. */
+  xgooseShareOrigin?: AnswerOrigin | null;
+};
 
 function shareSite(url: string): string {
   return /^https?:/.test(url) ? new URL(url).hostname.replace(/^www\./, "") : "";
@@ -1810,7 +1821,7 @@ function transcriptText(content: unknown): string {
 }
 
 /** The conversation as question and answer pairs, with the steps the agent took for each. */
-function collectShareTurns(messages: { role: string; content: unknown }[], reply: object, selectedAnswer: string) {
+function collectShareTurns(messages: ShareTranscriptMessage[], reply: ShareTranscriptMessage, selectedAnswer: string) {
   const turns: (ShareTurn & { number: number })[] = [];
   let number = 0;
   let question = "";
@@ -1842,10 +1853,16 @@ function collectShareTurns(messages: { role: string; content: unknown }[], reply
       if (message === reply) isSelected = true;
       const calls = Array.isArray(message.content) ? message.content.filter(part => part?.type === "tool-call").length : 0;
       steps += calls;
-      answer = calls ? "" : answer + transcriptText(message.content);
-      origin = answerOrigins.get(message) ?? origin;
+      if (calls || message.xgooseShareOrigin === null) {
+        answer = "";
+        origin = undefined;
+      } else {
+        answer += transcriptText(message.content);
+        origin = message.xgooseShareOrigin ?? origin;
+      }
     } else if (message?.role === "tool" || message?.role === "xgoose-error") {
       answer = "";
+      origin = undefined;
     }
   }
   finishTurn();

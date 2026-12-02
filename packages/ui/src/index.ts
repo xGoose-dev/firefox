@@ -35,6 +35,14 @@ export {
 } from "./toolLabels";
 
 export { renderMarkdown } from "./markdown";
+export {
+  DEFAULT_SHARE_CARD_OPTIONS,
+  renderShareCard,
+  type ShareCardOptions,
+  type ShareTurn,
+  type ShareLabels,
+} from "./shareCard";
+export type { ShareSheetRequest, ShareSheetTurn } from "./shareSheet";
 
 export { DEFAULT_LAYOUT, type Corner, type Layout } from "./layout";
 

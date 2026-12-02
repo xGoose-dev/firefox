@@ -22,6 +22,8 @@ test('Chinese and Spanish catalogs have matching keys and preserve unknown sourc
  assert.equal(translate('Settings','zh-CN'),'设置');assert.equal(translate('Settings','es'),'Configuración');
  assert.equal(translate('  Send\n','es'),'  Enviar\n');assert.equal(translate('source-owned unknown text','es'),'source-owned unknown text');
  assert.equal(translate('Context 37%','es'),'Contexto 37%');assert.equal(translate('Remove photo.png','zh-CN'),'移除 photo.png');
+ assert.equal(translate('9 steps on example.com','zh-CN'),'在 example.com 上执行 9 步');assert.equal(translate('1 step on example.com','es'),'1 paso en example.com');
+ assert.equal(translate('Answered on example.com','zh-CN'),'在 example.com 上回答');assert.equal(translate('12 steps on example.com','es'),'12 pasos en example.com');
 });
 test('automatic answer language injects no instruction, regardless of browser or UI defaults',()=>{
  for(const languages of [['en-US'],['es-MX'],['zh-CN'],['fr-FR'],[]])assert.equal(languageReminder('auto',languages),'');

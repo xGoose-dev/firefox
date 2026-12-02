@@ -298,6 +298,14 @@ export const PANEL_CSS = `
 .msg-ai{color:var(--text-ai);font-size:var(--fs-md);line-height:1.6;word-wrap:break-word;overflow-wrap:anywhere}
 .msg-ai > :first-child{margin-top:0}
 .msg-ai > :last-child{margin-bottom:0}
+.msg-ai:has(+ .msg-ai-actions){margin-bottom:4px}
+.msg-ai-actions{display:flex;align-items:center;gap:5px}
+.btn-share-image{
+  display:inline-flex;align-items:center;gap:5px;min-height:30px;padding:3px 9px;
+  border:1px solid var(--border-input);border-radius:8px;
+  background:transparent;color:var(--text-muted);font-size:var(--fs-xs);font-weight:600;cursor:pointer;
+}
+.btn-share-image:hover{background:var(--bg-hover);color:var(--text-strong)}
 .msg-ai h1,.msg-ai h2,.msg-ai h3{
   font-family:var(--display);color:var(--text-ai-head);
   margin:14px 0 4px;font-size:var(--fs-md);font-weight:650;letter-spacing:-.005em;
@@ -568,6 +576,83 @@ export const PANEL_CSS = `
 .btn-stop:hover{background:var(--err-bg)}
 .btn-stop:disabled{opacity:.6;cursor:default}
 
+/* ── share sheet ── the image preview, then where to send it. */
+.share-sheet{
+  position:fixed;inset:auto;margin:0;padding:0;transform:translate(-50%,-50%);
+  border:1px solid var(--border-strong);border-radius:var(--xg-radius,16px);
+  background:var(--xg-surface-solid,var(--bg));color:var(--text);
+  font:inherit;box-shadow:var(--shadow);overflow:hidden;
+}
+.share-sheet::backdrop{background:rgba(16,16,28,.42)}
+.share-sheet-form{display:flex;flex-direction:column;max-height:inherit}
+.share-sheet-header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 10px 10px 16px;border-bottom:1px solid var(--border)}
+.share-sheet-header h2{margin:0;color:var(--text-strong);font-size:var(--fs-lg);font-weight:675}
+.share-sheet-close{
+  display:grid;place-items:center;width:30px;height:30px;padding:0;border:none;border-radius:8px;
+  background:transparent;color:var(--text-muted);cursor:pointer;
+}
+.share-sheet-close:hover{background:var(--bg-hover);color:var(--text-strong)}
+.share-sheet-body{
+  display:flex;flex-direction:column;gap:8px;flex:1 1 auto;min-height:0;padding:12px 16px;
+  overflow:auto;overscroll-behavior:contain;
+}
+.share-preview{
+  flex:1 1 auto;min-height:200px;overflow:auto;overscroll-behavior:contain;
+  border:1px solid var(--border);border-radius:10px;background:var(--bg-input);
+}
+.share-preview[aria-busy="true"]{opacity:.6}
+.share-preview-image:not([hidden]){display:block;width:100%;height:auto}
+.share-preview-error{margin:0;color:var(--err-text,var(--text-strong));font-size:var(--fs-sm)}
+.share-adjust{flex:0 0 auto}
+.share-adjust summary{padding:6px 0;color:var(--text-muted);font-size:var(--fs-sm);font-weight:600;cursor:pointer}
+.share-adjust summary:hover,.share-adjust[open] summary{color:var(--text-strong)}
+.share-sheet-row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:38px}
+.share-sheet-row select{
+  max-width:54%;padding:5px 6px;border:1px solid var(--border-input);border-radius:7px;
+  background:var(--bg-input);color:var(--text-strong);font:inherit;font-size:var(--fs-sm);cursor:pointer;
+}
+.share-switch{
+  appearance:none;-webkit-appearance:none;display:grid;align-items:center;margin:0;flex:0 0 36px;
+  width:36px;height:21px;padding:2px;border:1px solid var(--border-strong);border-radius:999px;
+  background:var(--bg-input);cursor:pointer;
+}
+.share-switch::after{content:"";width:15px;height:15px;border-radius:50%;background:var(--text-muted)}
+.share-switch:checked{justify-items:end;border-color:var(--accent);background:var(--accent)}
+.share-switch:checked::after{background:var(--on-accent)}
+.share-sheet :is(input,select,summary,button,.share-preview):focus-visible{outline:2px solid var(--accent-text);outline-offset:2px}
+.share-sheet fieldset{min-width:0;margin:8px 0 0;padding:0;border:0}
+.share-sheet legend{margin-bottom:5px;padding:0}
+.share-swatches{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}
+.share-swatches label{position:relative;min-width:0;cursor:pointer}
+.share-swatches input{position:absolute;opacity:0}
+.share-swatches label span{
+  display:grid;gap:3px;padding:4px;border:1px solid var(--border-input);border-radius:8px;
+  text-align:center;font-size:var(--fs-xs);color:var(--text-muted);
+}
+/* Each swatch is the card in miniature: its paper above its footer. */
+.share-swatches label span::before{content:"";height:24px;border-radius:4px;border:1px solid rgba(110,116,144,.3)}
+.share-swatches input[value=blue] + span::before{background:linear-gradient(#f6f9fd 62%,#2455d6 0)}
+.share-swatches input[value=white] + span::before{background:linear-gradient(#fff 62%,#edf3fa 0)}
+.share-swatches input[value=dark] + span::before{background:linear-gradient(#111d2b 62%,#253a7b 0)}
+.share-swatches input[value=green] + span::before{background:linear-gradient(#f2f8f4 62%,#0f5e4b 0)}
+.share-swatches input[value=pink] + span::before{background:linear-gradient(#fff4f7 62%,#b3245a 0)}
+.share-swatches input:checked + span{border-color:var(--accent);background:var(--bg-active);color:var(--text-strong)}
+.share-swatches input:focus-visible + span{outline:2px solid var(--accent-text);outline-offset:1px}
+.share-turn-list{display:grid;gap:3px}
+.share-turn{display:grid;grid-template-columns:auto auto minmax(0,1fr);align-items:center;gap:7px;min-height:32px;cursor:pointer}
+.share-turn input{margin:0;accent-color:var(--accent)}
+.share-turn-number{font-size:var(--fs-xs);color:var(--text-strong)}
+.share-turn-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-muted);font-size:var(--fs-sm)}
+.share-sheet-footer{display:flex;justify-content:flex-end;gap:6px;padding:12px 16px;border-top:1px solid var(--border)}
+.share-sheet-footer button{
+  flex:1 1 0;min-height:36px;padding:0 12px;border:1px solid var(--border-input);border-radius:8px;
+  background:transparent;color:var(--text-strong);font-size:var(--fs-sm);font-weight:600;cursor:pointer;
+}
+.share-sheet-copy:hover:not(:disabled){background:var(--bg-hover)}
+.share-sheet-footer .share-sheet-submit{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.share-sheet-submit:hover:not(:disabled){filter:brightness(1.08)}
+.share-sheet-footer button:disabled{opacity:.5;cursor:default}
+
 /* ── phones ── the panel is a floating card sized by JS; touch targets grow and
    inputs use 16px so iOS does not zoom on focus. */
 @media ${MOBILE}{
@@ -586,6 +671,9 @@ export const PANEL_CSS = `
   .steps-hdr{padding:6px 10px 6px 6px}
   .input-area textarea,.in-text{font-size:calc(16px * var(--xg-font-scale,1))}
   .btn-attach{width:40px;height:40px}
+  .btn-share-image,.share-sheet-row,.share-turn,.share-sheet-footer button{min-height:40px}
+  .share-adjust summary{padding:10px 0}
+  .share-sheet-close{width:40px;height:40px}
   .btn-send,.btn-stop{height:40px;padding:0 16px;font-size:var(--fs-md)}
   .history-item-actions{opacity:1}
   .history-act{padding:8px 11px}

@@ -37,6 +37,9 @@ export function translate(text:string,locale:Locale=getLocale()):string {
     [/^Could not connect to (.+)\. Open your browser’s extension settings → xgoose → Site access and allow (.+)\. If access is already allowed, check your network, VPN or DNS and try again\. Allow User Scripts does not control AI connections\.$/,'无法连接 $1。请打开浏览器扩展设置 → xgoose → 网站访问权限，允许访问 $2。若已允许，请检查网络、VPN 或 DNS 后重试。用户脚本开关不控制 AI 连接。','No se pudo conectar con $1. Abre la configuración de extensiones → xgoose → Acceso a sitios y permite $2. Si ya está permitido, comprueba la red, VPN o DNS y vuelve a intentarlo. Los scripts de usuario no controlan las conexiones de IA.'],
     [/^Thinking · (\d+) chars$/,'思考中 · $1 字符','Pensando · $1 caracteres'],
     [/^Context (\d+%)$/,'上下文 $1','Contexto $1'],
+    [/^1 step on (.+)$/,'在 $1 上执行 1 步','1 paso en $1'],
+    [/^(\d+) steps on (.+)$/,'在 $2 上执行 $1 步','$1 pasos en $2'],
+    [/^Answered on (.+)$/,'在 $1 上回答','Respondido en $1'],
     [/^(\d+) steps?$/,'$1 步','$1 pasos'],
     [/^(\d+) actions?$/,'$1 个操作','$1 acciones'],
     [/^(\d+) skill updates? available(.*)$/,'有 $1 个 skill 更新$2','Hay $1 actualizaciones de skills$2'],
@@ -60,11 +63,12 @@ const roots=new Set<HTMLElement|ShadowRoot>();
 const originals=new WeakMap<Text,{source:string;rendered:string}>();
 const attrs=new WeakMap<Element,Map<string,{source:string;rendered:string}>>();
 const protectedSelector='script,style,pre,code,textarea,[contenteditable], [data-no-i18n],.msg-user,.msg-ai,.msg-err,.reason-body,.tool-body,.history-item-title,.todo-text,.qtext,.skill-chip,.skill-name,.skill-description,.skill-desc,.skill-ns,.skill-matches,.account-state .name:has(.avatar),.avatar,#previewBody,#fileLabel';
+const messageUiSelector='.thinking,.reason-label,.steps-label,.user-scripts-guide,.empty-state,.msg-ai-actions';
 function protectedNode(element:Element|null):boolean {
   if(!element)return false;
   if(element.closest(protectedSelector))return true;
   const message=element.closest('.msgs');
-  return !!message&&!element.closest('.thinking,.reason-label,.steps-label,.user-scripts-guide,.empty-state');
+  return !!message&&!element.closest(messageUiSelector);
 }
 let originalTitle="",renderedTitle="";
 function render(root:HTMLElement|ShadowRoot) {
@@ -98,7 +102,7 @@ export function localizeRoot(root:HTMLElement|ShadowRoot) {
   roots.add(root);render(root);
   let queued=false;
   new MutationObserver(mutations=>{
-    if(queued||mutations.every(m=>protectedNode(m.target instanceof Element?m.target:m.target.parentElement)&&!Array.from(m.addedNodes).some(n=>n instanceof Element&&(n.matches('.thinking,.reason-label,.steps-label,.user-scripts-guide,.empty-state')||n.querySelector('.thinking,.reason-label,.steps-label,.user-scripts-guide,.empty-state')))))return;
+    if(queued||mutations.every(m=>protectedNode(m.target instanceof Element?m.target:m.target.parentElement)&&!Array.from(m.addedNodes).some(n=>n instanceof Element&&(n.matches(messageUiSelector)||n.querySelector(messageUiSelector)))))return;
     queued=true;queueMicrotask(()=>{queued=false;render(root);});
   }).observe(root,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['title','aria-label','placeholder','alt']});
 }

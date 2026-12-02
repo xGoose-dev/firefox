@@ -9,6 +9,7 @@ import {applyAppearance,type AppearanceState} from "./appearance";
 
 import {prepareImage,imageDataUrl,MAX_ATTACHMENTS,type ImageAttachment} from "./images";
 import { renderMarkdownBlocks } from "./markdown";
+import { openShareSheet, type ShareSheetRequest } from "./shareSheet";
 import { describeToolCall, summarizeToolResult } from "./toolLabels";
 import { DEFAULT_LAYOUT, type Corner, type Layout } from "./layout";
 
@@ -91,6 +92,8 @@ export type AssistantBubbleHandle = {
   el: HTMLElement;
   updateMarkdown(text: string): void;
   finalize(): void;
+  /** Add a Share image button under the finished answer. */
+  offerShare(handler: (markdown: string) => void): void;
 };
 
 export type HistoryItem = {
@@ -164,6 +167,7 @@ export type Panel = {
 
   addUserMessage(text: string, images?: ImageAttachment[]): HTMLElement;
   addAssistantBubble(): AssistantBubbleHandle;
+  openShareSheet(request: ShareSheetRequest): void;
   addToolCard(name: string, input: unknown): ToolCardHandle;
   createHistoryToolCard(name:string,input:unknown,target:HTMLElement):ToolCardHandle;
   addReasoningBlock(): ReasoningBlockHandle;
@@ -236,6 +240,9 @@ export function createPanel(opts: CreatePanelOpts = {}): Panel {
   const host = document.createElement("div");
   host.id = "xgoose-root";
   const shadow = host.attachShadow({ mode: "open" });
+  function closeShareSheet(): void {
+    shadow.querySelector<HTMLDialogElement>(".share-sheet[open]")?.close();
+  }
 
   // Outside the shadow root, keyboard targets become the host DIV. Sites
   // such as Discord then mistake typing here for a page shortcut and focus
@@ -255,7 +262,11 @@ export function createPanel(opts: CreatePanelOpts = {}): Panel {
   document.body.appendChild(host);
   // Root-element fullscreen still contains the extension. Hide it explicitly
   // without closing the conversation or losing the current draft.
-  const syncFullscreen = () => host.toggleAttribute("data-fullscreen", Boolean(document.fullscreenElement || (document as Document & {webkitFullscreenElement?: Element}).webkitFullscreenElement));
+  const syncFullscreen = () => {
+    const fullscreen = Boolean(document.fullscreenElement || (document as Document & {webkitFullscreenElement?: Element}).webkitFullscreenElement);
+    host.toggleAttribute("data-fullscreen", fullscreen);
+    if (fullscreen) closeShareSheet();
+  };
   document.addEventListener("fullscreenchange", syncFullscreen);
   document.addEventListener("webkitfullscreenchange", syncFullscreen);
   syncFullscreen();
@@ -999,6 +1010,7 @@ export function createPanel(opts: CreatePanelOpts = {}): Panel {
     if(!opts.visualViewport)setTimeout(() => inputEl.focus(), 50);
   }
   function close(): void {
+    closeShareSheet();
     panel.classList.remove("open");
     toggleBtn.classList.remove("panel-open");
     handlers.close?.();
@@ -1455,6 +1467,8 @@ export function createPanel(opts: CreatePanelOpts = {}): Panel {
     let cached = "";
     let renderedBlocks: string[] = [];
     let renderTimer: number | null = null;
+    let finalized = false;
+    let shareFooter: HTMLElement | null = null;
     function render(preview: boolean): void {
       if (node.parentElement !== msgs) return;
       const blocks = renderMarkdownBlocks(cached, preview);
@@ -1486,6 +1500,9 @@ export function createPanel(opts: CreatePanelOpts = {}): Panel {
     function updateMarkdown(text: string): void {
       if (cached === text) return;
       cached = text;
+      finalized = false;
+      shareFooter?.remove();
+      shareFooter = null;
       if (renderTimer != null) return;
       renderTimer = window.setTimeout(() => {
         renderTimer = null;
@@ -1498,8 +1515,26 @@ export function createPanel(opts: CreatePanelOpts = {}): Panel {
         renderTimer = null;
       }
       render(false);
+      finalized = true;
     }
-    return { el: node, updateMarkdown, finalize };
+    function offerShare(handler: (markdown: string) => void): void {
+      if (!finalized || !cached.trim() || node.parentElement !== msgs || shareFooter) return;
+      const markdown = cached;
+      const button = document.createElement("button");
+      button.className = "btn-share-image";
+      button.type = "button";
+      button.setAttribute("aria-haspopup", "dialog");
+      button.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 15V4m0 0L8 8m4-4 4 4M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></svg><span>Share image</span>';
+      button.addEventListener("click", () => {
+        button.focus({ preventScroll: true });
+        handler(markdown);
+      });
+      shareFooter = el("msg-ai-actions");
+      shareFooter.append(button);
+      node.after(shareFooter);
+      scroll();
+    }
+    return { el: node, updateMarkdown, finalize, offerShare };
   }
 
   function addErrorMessage(text: string): void {
@@ -1615,6 +1650,7 @@ export function createPanel(opts: CreatePanelOpts = {}): Panel {
     },
 
     clear() {
+      closeShareSheet();
       imageGeneration++;pendingImages=[];renderImages();imageError.hidden=true;
       msgs.innerHTML = "";
       statusEl.textContent = "";
@@ -1627,6 +1663,9 @@ export function createPanel(opts: CreatePanelOpts = {}): Panel {
 
     addUserMessage,
     addAssistantBubble,
+    openShareSheet(request) {
+      openShareSheet(panel, request);
+    },
     addToolCard: createToolCard,
     createHistoryToolCard:createToolCard,
     addReasoningBlock,

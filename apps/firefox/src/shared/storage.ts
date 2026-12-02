@@ -10,10 +10,12 @@ import {
   DEFAULT_SETTINGS,
   LayoutSchema,
   SettingsSchema,
+  ShareOptionsSchema,
   StoredSettingsSchema,
   UserSkillSchema,
   type Layout,
   type Settings,
+  type ShareOptions,
   type StoredConversation,
   type UserSkill,
 } from "./types";
@@ -23,6 +25,7 @@ const MEMORY_PREFIX = "xgoose.memory:";
 const SKILLS_DISABLED_KEY = "xgoose.skills.disabled";
 const USER_SKILLS_KEY = "xgoose.skills.user";
 const LAYOUT_KEY = "xgoose.layout";
+const SHARE_OPTIONS_KEY = "xgoose.shareOptions";
 const PANEL_OPEN_PREFIX = "xgoose.panelOpen:";
 
 type Mirror = {
@@ -32,6 +35,7 @@ type Mirror = {
   memory: Map<string, string>;
   panelOpen: Map<string, boolean>;
   layout: Layout;
+  shareOptions: ShareOptions;
 };
 
 const mirror: Mirror = {
@@ -41,6 +45,7 @@ const mirror: Mirror = {
   memory: new Map(),
   panelOpen: new Map(),
   layout: { ...DEFAULT_LAYOUT },
+  shareOptions: ShareOptionsSchema.parse({}),
 };
 
 let loaded: Promise<void> | null = null;
@@ -88,6 +93,7 @@ export function loadAll(): Promise<void> {
       const parsed = LayoutSchema.safeParse(all[LAYOUT_KEY]);
       if (parsed.success) mirror.layout = parsed.data;
     }
+    mirror.shareOptions = ShareOptionsSchema.catch(mirror.shareOptions).parse(all[SHARE_OPTIONS_KEY] ?? {});
     for (const [key, value] of Object.entries(all)) {
       if (key.startsWith(MEMORY_PREFIX) && typeof value === "string") {
         mirror.memory.set(key.slice(MEMORY_PREFIX.length), value);
@@ -123,6 +129,8 @@ export function loadAll(): Promise<void> {
         } else if (key === LAYOUT_KEY) {
           const parsed = LayoutSchema.safeParse(v);
           mirror.layout = parsed.success ? parsed.data : { ...DEFAULT_LAYOUT };
+        } else if (key === SHARE_OPTIONS_KEY) {
+          mirror.shareOptions = ShareOptionsSchema.catch(mirror.shareOptions).parse(v ?? {});
         } else if (key.startsWith(MEMORY_PREFIX)) {
           if (typeof v === "string")
             mirror.memory.set(key.slice(MEMORY_PREFIX.length), v);
@@ -209,6 +217,14 @@ export function getLayout(): Layout {
 export async function saveLayout(next: Layout): Promise<void> {
   mirror.layout = next;
   await chrome.storage.local.set({ [LAYOUT_KEY]: next });
+}
+
+export function getShareOptions(): ShareOptions {
+  return mirror.shareOptions;
+}
+export async function saveShareOptions(next: ShareOptions): Promise<void> {
+  mirror.shareOptions = next;
+  await chrome.storage.local.set({ [SHARE_OPTIONS_KEY]: next });
 }
 
 export function isPanelOpenForOrigin(origin: string): boolean {

@@ -151,6 +151,19 @@ export type Layout = z.infer<typeof LayoutSchema>;
 export const DEFAULT_LAYOUT: Layout = LayoutSchema.parse({});
 
 // ---------------------------------------------------------------------------
+// Share image — the content and style choices used last time.
+// ---------------------------------------------------------------------------
+
+export const ShareOptionsSchema = z.object({
+  includeQuestion: z.boolean().default(false),
+  includeSite: z.boolean().default(true),
+  includeSources: z.boolean().default(false),
+  fontSize: z.enum(["small", "medium", "large"]).default("medium"),
+  theme: z.enum(["blue", "white", "dark", "green", "pink"]).default("blue"),
+});
+export type ShareOptions = z.infer<typeof ShareOptionsSchema>;
+
+// ---------------------------------------------------------------------------
 // Skill registry — mirrored verbatim from xgoose-safari/src/shared/types.ts.
 // ---------------------------------------------------------------------------
 

@@ -51,9 +51,15 @@ const server=createServer(async(req,res)=>{
 await new Promise(r=>server.listen(0,'127.0.0.1',r));const base=`http://127.0.0.1:${server.address().port}`;
 await mkdir('artifacts/firefox-e2e',{recursive:true});
 await rm('artifacts/firefox-e2e/report.json',{force:true});
+const sharePng=resolve('artifacts/firefox-e2e/xgoose-share.png');
+await rm(sharePng,{force:true});
 const binary=process.env.FIREFOX_BINARY||(existsSync('artifacts/firefox-runtime/Firefox.app')?resolve('artifacts/firefox-runtime/Firefox.app/Contents/MacOS/firefox'):undefined);
 const options=new firefox.Options().addArguments('-headless');if(binary)options.setBinary(binary);
 options.setPreference('extensions.webextensions.warnings-as-errors',false);
+options.setPreference('browser.download.folderList',2);
+options.setPreference('browser.download.dir',resolve('artifacts/firefox-e2e'));
+options.setPreference('browser.download.alwaysOpenPanel',false);
+options.setPreference('dom.events.testing.asyncClipboard',true);
 let driver;
 try{
  execFileSync('python3',['-c',`from pathlib import Path\nimport zipfile\nr=Path('apps/firefox/dist')\nwith zipfile.ZipFile('artifacts/firefox-test.zip','w',zipfile.ZIP_DEFLATED) as z:\n for p in r.rglob('*'):\n  if p.is_file(): z.write(p,p.relative_to(r))`]);
@@ -163,6 +169,7 @@ try{
  assert.equal(firstMarkdown.strong,'Fixture');
  assert.match(firstMarkdown.text,/See \[the source/);
  assert.equal(firstMarkdown.streaming,true);
+ assert.equal((await shadow.findElements(By.css('.btn-share-image'))).length,0);
  continueMarkdown();
  await driver.wait(async()=>(await liveMarkdown()).code==='const value = 2;', 20000, 'Markdown code did not render before stream completion');
  const nextMarkdown = await liveMarkdown();
@@ -178,6 +185,79 @@ try{
  console.log('page reading and live Markdown passed');
  assert.equal(requests.length,2);assert.ok(requests[1].messages.some(m=>m.role==='tool'&&JSON.stringify(m).includes('Research the web')),'read_page did not return page content');
  await writeFile('artifacts/firefox-e2e/research.png',await driver.takeScreenshot(),'base64');
+
+ const share=await shadow.findElement(By.css('.btn-share-image'));
+ assert.equal(await share.getText(),'Share image');
+ await share.click();
+ const previewSize=()=>driver.executeScript(`const image=document.querySelector('#xgoose-root').shadowRoot.querySelector('.share-preview-image');return [image?.naturalWidth || 0,image?.naturalHeight || 0];`);
+ await driver.wait(async()=>(await previewSize())[0]>=720,10000,'Firefox share preview did not load');
+ const dimensions=await previewSize();
+ const downloadShare=async()=>{
+  await rm(sharePng,{force:true});
+  await (await shadow.findElement(By.css('.share-sheet-submit'))).click();
+  await driver.wait(async()=>{
+   const bytes=await readFile(sharePng).catch(()=>null);
+   return bytes?.subarray(-8,-4).toString()==='IEND';
+  },10000,'Firefox did not download a complete PNG');
+  return readFile(sharePng);
+ };
+ const downloaded=await downloadShare();
+ assert.equal(downloaded.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+ assert.deepEqual([downloaded.readUInt32BE(16),downloaded.readUInt32BE(20)],dimensions);
+ await share.click();
+ await driver.wait(async()=>(await previewSize())[0]>=720,10000);
+ await (await shadow.findElement(By.css('.share-sheet-copy'))).click();
+ await driver.wait(async()=>(await shadow.findElement(By.css('.status'))).getText().then(text=>text==='Copied image'),10000,'Firefox did not copy the image');
+ const copied=await driver.executeAsyncScript(`const done=arguments[arguments.length-1];navigator.clipboard.read().then(items=>items[0].getType('image/png')).then(blob=>createImageBitmap(blob)).then(bitmap=>done([bitmap.width,bitmap.height]),error=>done(String(error)));`);
+ assert.deepEqual(copied,dimensions);
+ const setShareLanguage=async language=>{
+  await driver.switchTo().window(extensionHandle);
+  await driver.executeAsyncScript(`const [language,done]=arguments,key='xgoose.settings';browser.storage.local.get(key).then(data=>browser.storage.local.set({[key]:{...data[key],language}})).then(()=>done(true));`,language);
+  await driver.switchTo().window(articleHandle);
+ };
+ await setShareLanguage('zh-CN');
+ await driver.wait(async()=>await share.getText()==='分享图片',10000);
+ await share.click();
+ await driver.wait(async()=>await (await shadow.findElement(By.css('.share-sheet-submit'))).getText()==='保存图片',10000);
+ await writeFile('artifacts/firefox-e2e/share-image-zh.png',await driver.takeScreenshot(),'base64');
+ await (await shadow.findElement(By.css('.share-sheet-close'))).click();
+ await setShareLanguage('en');
+ await driver.wait(async()=>await share.getText()==='Share image',10000);
+
+ await driver.switchTo().window(extensionHandle);
+ const session=await driver.executeAsyncScript(`const done=arguments[arguments.length-1];browser.runtime.sendMessage({kind:'sw:session',payload:{op:'list'}}).then(rows=>done(rows.find(row=>row.title.startsWith('Read this page'))),error=>done(String(error)));`);
+ const provenance=session.messages.at(-1).xgooseShareOrigin;
+ assert.equal(provenance.site,'127.0.0.1');
+ assert.ok(Number.isFinite(provenance.at));
+ const historyId='share-image-history-fixture';
+ await driver.executeAsyncScript(`const [value,done]=arguments;browser.runtime.sendMessage({kind:'sw:session',payload:{op:'save',value}}).then(()=>done(true),error=>done(String(error)));`,{
+  ...session,id:historyId,title:'Share image history fixture',origin:'https://another-site.example',updatedAt:Date.UTC(2030,1,1),
+  messages:[...session.messages,
+   {role:'user',content:'Interrupted question'},
+   {role:'assistant',content:'Unfinished reply',xgooseShareOrigin:null},
+   {role:'user',content:'Earlier saved question'},
+   {role:'assistant',content:'Earlier saved answer'},
+  ],
+ });
+ await driver.switchTo().window(articleHandle);
+ await (await shadow.findElement(By.css('.btn-history'))).click();
+ await driver.wait(async()=>(await shadow.findElements(By.css(`.history-item[data-id="${historyId}"]`))).length===1,10000);
+ await (await shadow.findElement(By.css(`.history-item[data-id="${historyId}"]`))).click();
+ await driver.wait(async()=>(await shadow.findElements(By.css('.msg-ai'))).length===3,10000);
+ const historyShares=await shadow.findElements(By.css('.btn-share-image'));
+ assert.equal(historyShares.length,2,'interrupted replies must not get share buttons');
+ await historyShares[0].click();
+ await driver.wait(async()=>(await previewSize())[0]>=720,10000);
+ await (await shadow.findElement(By.css('.share-adjust summary'))).click();
+ const turnChoices=await shadow.findElements(By.css('input[name="turn"]'));
+ assert.equal(turnChoices.length,2,'the interrupted turn must be absent from turn selection');
+ await turnChoices[0].click();
+ await driver.wait(()=>driver.executeScript(`const image=document.querySelector('#xgoose-root').shadowRoot.querySelector('.share-preview-image');return image.hidden && !image.hasAttribute('src') && getComputedStyle(image).display==='none';`),10000,'an empty selection must hide the old PNG');
+ await turnChoices[0].click();
+ await driver.wait(async()=>(await previewSize())[0]>=720,10000);
+ assert.ok((await downloadShare()).equals(downloaded),'replayed answer must retain its original share image even after saving from a different site');
+ console.log('share image: Firefox preview, PNG save, clipboard, Chinese interface, answer provenance, draft filtering and empty selection passed');
+
  // Global type-to-focus handlers see a shadow textarea as its DIV host.
  // Keep real Firefox key events inside the panel while native editing works.
  await driver.executeScript(`
@@ -308,7 +388,7 @@ try{
  assert.equal(telemetry.identity_version,2);assert.equal(telemetry.location_consent,false);assert.equal(telemetry.device.screen_resolution,'1440x900');assert.equal(telemetry.events.find(e=>e.name==='firefox_analytics_fixture').params.engagement_time_msec,15000);
  await driver.executeAsyncScript(`const done=arguments[arguments.length-1];browser.runtime.getBackgroundPage().then(async bg=>{bg.analyticsFixture.technical=false;await browser.runtime.sendMessage({kind:'sw:track',payload:{event:'firefox_no_consent_fixture'}});setTimeout(()=>done(bg.analyticsFixture.requests.every(r=>r.events.every(e=>e.name!=='firefox_no_consent_fixture'))),1800);});`).then(value=>assert.equal(value,true));
  console.log('Firefox analytics: real event-page forwarding, device metadata, engagement and consent gates passed');
- const report={passed:true,browserVersion:version,builtInSkills:skills.length,providerRequests:requests.length,contextResults,launcherNever:true,toolbarOpensHidden:true,normalOverlayStacking:true,nativeFullscreen:true,keyboardIsolation:true,largeModelInputAbove128K:true,smallModelCompaction:true,contextRejectionRetry:true,readPage:true,streaming:true,builtinWithoutOptionalPermission:true,userScriptsPermission:true,customExecution:true,exaSearchTransport:true,analyticsConsent:true,analyticsDevice:true};
+ const report={passed:true,browserVersion:version,builtInSkills:skills.length,providerRequests:requests.length,contextResults,launcherNever:true,toolbarOpensHidden:true,normalOverlayStacking:true,nativeFullscreen:true,keyboardIsolation:true,largeModelInputAbove128K:true,smallModelCompaction:true,contextRejectionRetry:true,readPage:true,streaming:true,shareImage:{width:dimensions[0],height:dimensions[1],saved:true,copied:true,replay:true,draftFiltering:true,emptySelection:true},builtinWithoutOptionalPermission:true,userScriptsPermission:true,customExecution:true,exaSearchTransport:true,analyticsConsent:true,analyticsDevice:true};
  report.recoveryResults=recoveryResults;
  report.networkCompatibility=await networkCompatibility(driver,{base,extensionHandle});
  await writeFile('artifacts/firefox-e2e/report.json',JSON.stringify(report,null,2));console.log(JSON.stringify(report));

@@ -20,7 +20,20 @@ export function mountUserScriptsGuide(onPermissionChange:()=>void) {
  function setBuiltinSite(value:boolean){builtinSite=value;render();}
  async function check(){try{const state=await send('sw:user_scripts_status',undefined);const before=enabled;enabled=state.enabled;render();if(before!==enabled)track(enabled?'permission_enabled':'permission_blocked',{page:'chat',reason:enabled?'enabled':'permission'});if(before!==undefined&&before!==enabled)onPermissionChange();return enabled;}catch{return true;}}
  root.addEventListener('click',event=>{const anchor=(event.target as Element)?.closest?.('a');if(!anchor||![detailsUrl,guideUrl].includes(anchor.getAttribute('href')??''))return;event.preventDefault();event.stopPropagation();track('permission_settings_opened',{page:'chat'});void send('sw:open_user_scripts_setup',{guide:anchor.getAttribute('href')===guideUrl}).catch(()=>{render();});});
- new MutationObserver(()=>{if(enabled!==false||!permissionNeeded){render();return;}banner.hidden=false;for(const bubble of root.querySelectorAll('.msg-ai')){if(!/allow[\s_-]*user[\s_-]*scripts|允许.{0,3}用户脚本|用户脚本.{0,6}(权限|开|启)/i.test(bubble.textContent??''))continue;if((bubble.nextElementSibling as HTMLElement)?.dataset.userScriptsGuide==='inline')continue;const guide=card(true);guide.hidden=false;bubble.after(guide);}if(root.querySelector('[data-user-scripts-guide="inline"]'))banner.hidden=true;}).observe(root.querySelector('.msgs')!,{childList:true,subtree:true,characterData:true});
+ new MutationObserver(()=>{
+  if(enabled!==false||!permissionNeeded){render();return;}
+  banner.hidden=false;
+  for(const bubble of root.querySelectorAll('.msg-ai')){
+   if(!/allow[\s_-]*user[\s_-]*scripts|允许.{0,3}用户脚本|用户脚本.{0,6}(权限|开|启)/i.test(bubble.textContent??''))continue;
+   const next=bubble.nextElementSibling;
+   const tail=next?.classList.contains('msg-ai-actions')?next:bubble;
+   if(tail.nextElementSibling?.matches('[data-user-scripts-guide="inline"]'))continue;
+   const guide=card(true);
+   guide.hidden=false;
+   tail.after(guide);
+  }
+  if(root.querySelector('[data-user-scripts-guide="inline"]'))banner.hidden=true;
+ }).observe(root.querySelector('.msgs')!,{childList:true,subtree:true,characterData:true});
  window.addEventListener('xgoose:user-scripts-required',()=>{permissionNeeded=true;void check();});
  window.addEventListener('focus',()=>void check());document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')void check();});
  void check();return {check,setBuiltinSite};

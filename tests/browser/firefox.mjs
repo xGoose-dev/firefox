@@ -38,7 +38,7 @@ const server=createServer(async(req,res)=>{
   res.writeHead(200,{'content-type':'text/event-stream'});
   const frame=(delta,finish=null)=>'data: '+JSON.stringify({id:'fixture-'+i,object:'chat.completion.chunk',created:1,model:'fixture',choices:[{index:0,delta,finish_reason:finish}]})+'\n\n';
   if (i === 2) {
-   res.write(frame({role:'assistant',content:'## Live research\n\n- **Fixture**\n\nSee [the source'}));
+   res.write(frame({role:'assistant',content:'## Live research\n\n- **Fixture**\n\nAllow User Scripts for custom JavaScript.\n\nSee [the source'}));
    continueMarkdown = () => res.write(frame({content:`](${base}/article)\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n\`\`\`js\nconst value = 2;`}));
    finishMarkdown = () => res.end(frame({content:`\n\`\`\`\n\n${delta.content}`})+frame({},'stop')+'data: [DONE]\n\n');
    return;
@@ -155,6 +155,7 @@ try{
  console.log('launcher: Settings never persists, toolbar message opens hidden chat, ordinary navigation stays below controls; native fullscreen hides overlay');
  await (await shadow.findElement(By.css('.toggle'))).click();
  await driver.wait(async()=>driver.executeScript("return !!document.querySelector('#xgoose-root').shadowRoot.querySelector('.panel.open')"),10000,'panel did not open');
+ await driver.executeScript("window.dispatchEvent(new Event('xgoose:user-scripts-required'))");
  await (await shadow.findElement(By.css('.in-text'))).sendKeys('Read this page and summarize how xgoose works.');
  await (await shadow.findElement(By.css('.btn-send'))).click();
  const liveMarkdown = () => driver.executeScript(`
@@ -170,6 +171,8 @@ try{
  assert.match(firstMarkdown.text,/See \[the source/);
  assert.equal(firstMarkdown.streaming,true);
  assert.equal((await shadow.findElements(By.css('.btn-share-image'))).length,0);
+ const inlineGuide='[data-user-scripts-guide="inline"]';
+ await driver.wait(async()=>(await shadow.findElements(By.css(inlineGuide))).length===1,10000,'inline guide did not appear while streaming');
  continueMarkdown();
  await driver.wait(async()=>(await liveMarkdown()).code==='const value = 2;', 20000, 'Markdown code did not render before stream completion');
  const nextMarkdown = await liveMarkdown();
@@ -187,6 +190,8 @@ try{
  await writeFile('artifacts/firefox-e2e/research.png',await driver.takeScreenshot(),'base64');
 
  const share=await shadow.findElement(By.css('.btn-share-image'));
+ assert.equal((await shadow.findElements(By.css(inlineGuide))).length,1,'the share footer must not duplicate the inline User Scripts guide');
+ assert.equal((await shadow.findElements(By.css(`.msg-ai-actions + ${inlineGuide}`))).length,1,'the inline guide belongs below the share footer');
  assert.equal(await share.getText(),'Share image');
  await share.click();
  const previewSize=()=>driver.executeScript(`const image=document.querySelector('#xgoose-root').shadowRoot.querySelector('.share-preview-image');return [image?.naturalWidth || 0,image?.naturalHeight || 0];`);

@@ -1,7 +1,7 @@
 // ==XGooseSkill==
 // @name         hyatt-awards
 // @namespace    hyatt
-// @version      0.3.3
+// @version      0.3.4
 // @description  World of Hyatt award/cash search + Pay My Way + promo tracker. Same-origin scraper for hyatt.com.
 // @match        *://www.hyatt.com/*
 // @detect       location.hostname === 'www.hyatt.com'
@@ -40,6 +40,10 @@ const ModeSchema = z.enum(['points', 'cash']);
 
 const ROOMRATES_BASE = '/shop/service/rooms/roomrates';
 const PROFILE_ENDPOINT = '/profile/api/member/profile';
+const ACTIVITY_ENDPOINT = '/profile/api/stay/pastactivity';
+const ACTIVITY_PAGE_SIZE = 10;
+const ACTIVITY_PAGE_URL = 'https://www.hyatt.com/profile/en-US/account-activity';
+const AWARDS_PAGE_URL = 'https://www.hyatt.com/profile/en-US/awards';
 
 function addDays(yyyymmdd, delta) {
   const [y, m, d] = yyyymmdd.split('-').map(Number);
@@ -180,6 +184,64 @@ async function fetchProfileJson() {
   const ct = r.headers.get('content-type') || '';
   if (!ct.includes('json')) return { status: 'session_expired', profile: null };
   return { status: 'ok', profile: await r.json() };
+}
+
+async function getGuestOfHonorActivity({ year, pageIndex, maxPages, signal }) {
+  const gifts = [];
+  const nightCredits = [];
+  const seen = new Set();
+  const startPage = pageIndex;
+  let status = 'partial';
+
+  for (let page = 0; page < maxPages; page++, pageIndex++) {
+    const params = new URLSearchParams({
+      pageSize: String(ACTIVITY_PAGE_SIZE), pageIndex: String(pageIndex), locale: 'en-US',
+      transactionType: '', startDate: '', endDate: '',
+    });
+    const response = await fetch(`${ACTIVITY_ENDPOINT}?${params}`, {
+      credentials: 'include', cache: 'no-store', headers: { Accept: 'application/json' }, signal,
+    });
+    if (response.status === 401 || response.status === 403 || (response.redirected && /sign.?in|log.?in/i.test(response.url))) {
+      return { status: 'login_required', activityUrl: ACTIVITY_PAGE_URL };
+    }
+    if (!response.ok) throw new Error(`Hyatt activity page ${pageIndex} returned HTTP ${response.status}`);
+    const { pastActivity } = await response.json();
+    if (!Array.isArray(pastActivity)) throw new Error(`Hyatt activity page ${pageIndex} did not contain a transaction list`);
+
+    const before = seen.size;
+    for (const { transaction, misc } of pastActivity) {
+      if (!transaction?.id || !DATE_RX.test(transaction.date)) {
+        throw new Error(`Hyatt activity page ${pageIndex} contained an invalid transaction`);
+      }
+      const { id, date, category, subCategory, qualifyingNights } = transaction;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      if (!date.startsWith(`${year}-`)) continue;
+      const description = misc?.description?.trim();
+      if (category === 'TRXN_AWARD_TRANSFER' && subCategory === 'HotelBenefit' && description === 'Guest of Honor') {
+        gifts.push({ id, date });
+      }
+      if (category === 'TRXN_BONUS' && description === 'Guest of Honor Bonus Night') {
+        nightCredits.push({ id, date, nights: safeNum(qualifyingNights) });
+      }
+    }
+    if (pastActivity.length && seen.size === before) {
+      status = 'pagination_unavailable';
+      break;
+    }
+    if (pastActivity.length < ACTIVITY_PAGE_SIZE) {
+      status = startPage === 0 ? 'complete' : 'end_of_activity';
+      break;
+    }
+  }
+
+  return {
+    status, year, startPageIndex: startPage, nextPageIndex: status === 'partial' ? pageIndex : null,
+    giftedCount: gifts.length, gifts,
+    qualifyingNightsCredited: nightCredits.reduce((sum, item) => sum + item.nights, 0), nightCredits,
+    redemptionStatus: 'unavailable_in_activity', redeemedCount: null,
+    activityUrl: ACTIVITY_PAGE_URL, awardsUrl: AWARDS_PAGE_URL,
+  };
 }
 
 function safeNum(v) {
@@ -399,6 +461,16 @@ export default defineSkill({
     handler: async ({ rooms, filters }) => applyFilters(rooms, filters),
   }),
 
+  getMyGuestOfHonorActivity: fn({
+    summary: 'Read paginated Hyatt account activity for a year. Counts Guest of Honor gifts and credited qualifying nights separately. Recipient redemption status is unavailable in this activity feed. If a nextPageIndex is returned, continue with it and combine transactions by id before reporting totals.',
+    input: z.object({
+      year: z.number().int().min(2000).max(9999).default(() => new Date().getFullYear()),
+      pageIndex: z.number().int().min(0).default(0),
+      maxPages: z.number().int().min(1).max(10).default(6),
+    }),
+    handler: getGuestOfHonorActivity,
+  }),
+
   getMyPromotions: fn({
     summary: 'List all promotions on the current account (login required).',
     input: z.object({}),
@@ -484,4 +556,6 @@ export default defineSkill({
       };
     },
   }),
+}, {
+  instructions: 'For Guest of Honor gifting and posted qualifying nights, start with getMyGuestOfHonorActivity. Follow nextPageIndex and deduplicate transaction IDs before reporting totals. Use an explicitly displayed award status to report recipient redemption.',
 });

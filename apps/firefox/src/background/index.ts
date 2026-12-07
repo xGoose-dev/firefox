@@ -1,3 +1,4 @@
+import { listNtfyChannels, sendNtfy } from "./ntfy";
 import "./localMcp";
 import {searchWeb,abortSearch} from "./search";
 import {notificationStatus,emitNotification,installNotificationEvents} from "./notifications";
@@ -82,6 +83,8 @@ chrome.runtime.onInstalled.addListener(async ({reason}) => {
 installPeerEvents();
 installNotificationEvents();
 registerRouter({
+  "sw:ntfy_channels": listNtfyChannels,
+  "sw:ntfy_send": sendNtfy,
   "sw:search_web": searchWeb,
   "sw:search_abort": abortSearch,
   "sw:notification_status": notificationStatus,

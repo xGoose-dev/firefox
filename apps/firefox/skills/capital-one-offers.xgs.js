@@ -1,7 +1,7 @@
 // ==XGooseSkill==
 // @name        capital-one-offers
 // @namespace   c1o
-// @version     0.1.1
+// @version     0.1.2
 // @description Capital One Shopping (web) + Capital One Offers (miles) feed scraper. Same-origin against capitaloneshopping.com / capitaloneoffers.com. Lifted from uscardforum #493086 / Capital-One-Offers-Ultimate-API-Scraper v45.1.
 // @match       *://capitaloneshopping.com/*
 // @match       *://*.capitaloneshopping.com/*
@@ -27,9 +27,7 @@
 /**
  * Capital One Shopping (web) + Capital One Offers (miles) feed scraper. Same-origin against capitaloneshopping.com / capitaloneoffers.com. Lifted from uscardforum #493086 / Capital-One-Offers-Ultimate-API-Scraper v45.1.
  *
- * Migrated from webagent v0.1; runtime preserved verbatim. Per-fn input
- * schemas are intentionally widened to z.any() — refine with concrete Zod
- * schemas in a follow-up (see the original SKILL.md for parameter types).
+ * Migrated from webagent v0.1.
  * # Capital One Offers — Schema Reference
  * > **Read this BEFORE calling any function.** Every entrypoint takes a single options object (or none). The skill loads on `capitaloneshopping.com` and `capitaloneoffers.com` and uses `credentials: 'include'` for both. Web offers (`listAllOffers`) work without logging in but get more personalized when you do; miles offers (`listMilesOffers`) require a captured token from being on `capitaloneoffers.com/feed/...` at least once. **Gmail integration is intentionally out of scope** — the v45.1 userscript pairs with a Google Apps Script for that, but a browser skill can't deploy serverless functions. If the user wants email offers, they should keep using the userscript directly.
  * ## Property identifier — `offerId`
@@ -41,6 +39,13 @@ import { z } from 'zod';
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 const TOKEN_STORAGE_KEY = "c1o_miles_token";
+const webOrigin = () => /(^|\.)capitaloneshopping\.com$/.test(location.hostname);
+const milesOrigin = () => /(^|\.)capitaloneoffers\.com$/.test(location.hostname);
+const locationFields = {
+  state: z.string().toUpperCase().regex(/^[A-Z]{2}$/).describe('Two-letter US state code for the Shopping feed.'),
+  zipcode: z.string().regex(/^\d{5}$/).describe('Five-digit US ZIP code for the Shopping feed.'),
+};
+const pages = z.number().int().min(1).optional();
 function stableHash(s) {
   let h = 5381;
   for (let i = 0; i < s.length; i++) h = (h << 5) + h ^ s.charCodeAt(i);
@@ -70,6 +75,7 @@ function makeRow(merchant, reward, exclusions, href, source) {
     rewardKind: r.kind,
     rewardAmount: r.amount,
     exclusions,
+    exclusionsStatus: !exclusions ? "not_available" : /^exclusions apply\.?$/i.test(exclusions.trim()) ? "summary_only" : "provided",
     href,
     source
   };
@@ -88,7 +94,7 @@ function dedupe(rows) {
 __name(dedupe, "dedupe");
 function captureMilesToken() {
   if (typeof location === "undefined") return { token: null };
-  if (!location.hostname.includes("capitaloneoffers.com")) {
+  if (!milesOrigin()) {
     return { token: null };
   }
   const m = location.pathname.match(/^\/feed\/([^/?#]+)/);
@@ -106,14 +112,33 @@ function readMilesToken() {
   return sessionStorage.getItem(TOKEN_STORAGE_KEY);
 }
 __name(readMilesToken, "readMilesToken");
+const shoppingFeedPath = '/api/v1/feed';
+const shoppingFeedUrl = 'https://capitaloneshopping.com' + shoppingFeedPath;
+const shoppingSkillRequestIds = new Set();
+
+async function fetchShoppingFeed(body, signal) {
+  // The page bridge records the request timestamp when fetch starts.
+  const started = Date.now();
+  const pending = fetch(shoppingFeedUrl, {
+    method:'POST', credentials:'include', signal, cache:'no-cache',
+    headers:{'Content-Type':'application/json',Accept:'application/json'}, body,
+  });
+  const sent = Date.now();
+  const response = await pending;
+  const bridge = globalThis.__xgoose;
+  for (const request of bridge?.getNetworkRequests?.({filter:shoppingFeedPath,since:started,limit:500}) ?? []) {
+    if (request.method !== 'POST' || request.url !== shoppingFeedUrl ||
+        !(request.ts >= started && request.ts <= sent)) continue;
+    if (bridge.getNetworkRequestDetail(request.id, 'body') !== body) continue;
+    shoppingSkillRequestIds.add(request.id);
+    if (shoppingSkillRequestIds.size > 500) shoppingSkillRequestIds.delete(shoppingSkillRequestIds.values().next().value);
+  }
+  return response;
+}
+
 async function listAllOffers(params) {
-  if (!params || typeof params !== "object") {
-    throw new Error("capital-one-offers.listAllOffers: pass {state, zipcode, pages?}");
-  }
-  if (!params.state || !params.zipcode) {
-    throw new Error("capital-one-offers.listAllOffers: state and zipcode are required (US 2-letter + 5-digit ZIP)");
-  }
-  const cap = Math.max(1, params.pages ?? 25);
+  if (!webOrigin()) return { status: "wrong_origin", offers: [], pagesFetched: 0, cursorExhausted: false };
+  const cap = params.pages ?? 25;
   let nextPageToken = null;
   let pagesFetched = 0;
   const collected = [];
@@ -132,27 +157,19 @@ async function listAllOffers(params) {
         location: { state: params.state, zipcode: params.zipcode }
       }
     });
-    const r = await fetch("https://capitaloneshopping.com/api/v1/feed", {
-      method: "POST",
-      credentials: "include",
-      cache: "no-cache",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body
-    });
-    if (!r.ok) {
-      status = "rate_limited";
+    const r = await fetchShoppingFeed(body, params.signal);
+    if (r.status === 429 || r.status === 401 || r.status === 403) {
+      status = {429: "rate_limited", 401: "login_required", 403: "access_denied"}[r.status];
       break;
     }
-    const data = await r.json().catch(() => ({}));
-    const items = Array.isArray(data?.items) ? data.items : [];
-    if (!items.length && !nextPageToken) {
-      status = "rate_limited";
-      break;
-    }
+    if (!r.ok) throw new Error(`Capital One Shopping feed HTTP ${r.status}`);
+    const data = await r.json();
+    if (!Array.isArray(data?.items)) throw new Error('Capital One Shopping feed is missing its items list');
+    const items = data.items;
     for (const item of items) {
       const merchant = String(item?.merchantName ?? item?.merchantDisplayText ?? "Unknown");
       const reward = String(item?.stats?.cashbackV2 ?? item?.stats?.miles ?? "");
-      const exclusions = String(item?.stats?.exclusionsText ?? "None");
+      const exclusions = item?.stats?.exclusionsText ? String(item.stats.exclusionsText) : null;
       const href = typeof item?.href === "string" ? item.href : null;
       collected.push(makeRow(merchant, reward, exclusions, href, "web"));
     }
@@ -177,14 +194,14 @@ function dfsCollect(node, out) {
     if (/mile/i.test(reward)) {
       const tld = String(node.merchantTLD);
       const merchant = tld.split(".")[0].replace(/^\w/, (c) => c.toUpperCase());
-      out.push(makeRow(merchant, reward, "\u{1F4B3} VX Card", null, "miles"));
+      out.push(makeRow(merchant, reward, null, null, "miles"));
     }
   }
   for (const v of Object.values(node)) dfsCollect(v, out);
 }
 __name(dfsCollect, "dfsCollect");
 async function listMilesOffers() {
-  if (typeof location !== "undefined" && !location.hostname.includes("capitaloneoffers.com")) {
+  if (typeof location !== "undefined" && !milesOrigin()) {
     return { status: "wrong_origin", offers: [], token: null };
   }
   captureMilesToken();
@@ -204,34 +221,53 @@ async function listMilesOffers() {
   if (r.status === 401 || r.status === 403 || r.status === 302) {
     return { status: "miles_token_expired", offers: [], token };
   }
-  if (!r.ok) {
-    return { status: "miles_token_expired", offers: [], token };
-  }
-  const data = await r.json().catch(() => ({}));
+  if (r.status === 429) return { status: "rate_limited", offers: [] };
+  if (!r.ok) throw new Error(`Capital One Offers feed HTTP ${r.status}`);
+  const data = await r.json();
   const collected = [];
   dfsCollect(data, collected);
   return { status: "ok", offers: dedupe(collected), token };
 }
 __name(listMilesOffers, "listMilesOffers");
+function observedShoppingLocation() {
+  const bridge = globalThis.__xgoose;
+  const requests = bridge?.getNetworkRequests?.({filter:shoppingFeedPath,limit:100}) ?? [];
+  for (const request of [...requests].reverse()) {
+    const url = new URL(request.url, location.origin);
+    if (shoppingSkillRequestIds.has(request.id) || request.method !== 'POST' || url.origin !== location.origin || url.pathname !== shoppingFeedPath ||
+        (request.status != null && (request.status < 200 || request.status >= 300))) continue;
+    const body = bridge.getNetworkRequestDetail(request.id, 'body');
+    if (!body) continue;
+    let data;
+    try { data = typeof body === 'string' ? JSON.parse(body) : body; }
+    catch { continue; } // The network bridge can return a truncated request preview.
+    const region = z.object(locationFields).safeParse(data?.context?.location);
+    if (region.success) return region.data;
+  }
+}
+
+async function merchantShoppingOffers(params) {
+  if (!webOrigin()) return {status:'wrong_origin', offers:[]};
+  const suppliedLocation = params.state || params.zipcode;
+  const region = suppliedLocation ? params : observedShoppingLocation();
+  if (!region?.state || !region.zipcode) return {status:'location_required', offers:[]};
+  return listAllOffers({...params,state:region.state,zipcode:region.zipcode});
+}
 async function getMerchantOffers(params) {
-  if (!params?.merchant) throw new Error("capital-one-offers.getMerchantOffers: `merchant` is required");
-  const includeWeb = params.includeWeb !== false;
-  const includeMiles = params.includeMiles !== false;
-  const m = params.merchant.toLowerCase();
-  let web = [];
-  let miles = [];
-  if (includeWeb) {
-    if (!params.state || !params.zipcode) {
-      throw new Error("capital-one-offers.getMerchantOffers: pass state + zipcode when includeWeb is true (default)");
-    }
-    const r = await listAllOffers({ state: params.state, zipcode: params.zipcode });
-    web = r.offers.filter((o) => o.merchant.toLowerCase().includes(m));
-  }
-  if (includeMiles) {
-    const r = await listMilesOffers();
-    miles = r.offers.filter((o) => o.merchant.toLowerCase().includes(m));
-  }
-  return { merchant: params.merchant, web, miles };
+  const includeWeb = params.includeWeb ?? webOrigin();
+  const includeMiles = params.includeMiles ?? milesOrigin();
+  const merchant = params.merchant.toLowerCase();
+  const web = includeWeb ? await merchantShoppingOffers(params) : {status:"not_requested", offers:[]};
+  const miles = includeMiles ? await listMilesOffers() : {status:"not_requested", offers:[]};
+  const matches = offers => offers.filter(offer => offer.merchant.toLowerCase().includes(merchant));
+  return {
+    merchant:params.merchant,
+    web:matches(web.offers),
+    miles:matches(miles.offers),
+    webStatus:web.status,
+    milesStatus:miles.status,
+    webCoverage:{pagesFetched:web.pagesFetched ?? 0, cursorExhausted:web.cursorExhausted ?? false},
+  };
 }
 __name(getMerchantOffers, "getMerchantOffers");
 function absolutize(href) {
@@ -254,7 +290,34 @@ async function listShoppingTrips() {
 }
 __name(listShoppingTrips, "listShoppingTrips");
 
+function readShoppingRewards({offset = 0, maxChars = 6000} = {}) {
+  const onRewards = /^\/my-rewards(?:\/|$)/;
+  const home = 'https://capitaloneshopping.com/my-rewards/lifetime-savings';
+  if (!webOrigin()) return {status:'wrong_origin', url:home};
+  if (!onRewards.test(location.pathname)) {
+    const link = document.querySelector('a[href^="/my-rewards"],a[href^="https://capitaloneshopping.com/my-rewards"]');
+    const url = link ? new URL(link.getAttribute('href'), location.origin).href : home;
+    return {status:'navigation_required', url, next:{function:'readShoppingRewards',args:{offset,maxChars}}};
+  }
+  const root = document.querySelector('main,[role="main"]');
+  const text = (root?.innerText ?? root?.textContent ?? '').trim();
+  if (!text) return {status:'rewards_not_visible',url:location.href};
+  const links = [...root.querySelectorAll('a[href]')].flatMap(link => {
+    const url = new URL(link.getAttribute('href'), location.origin);
+    return url.origin === location.origin && onRewards.test(url.pathname)
+      ? [{url:url.href,label:link.textContent.trim()}] : [];
+  });
+  const body = text.slice(offset, offset + maxChars);
+  return {status:'ok',url:location.href,scope:'loaded_rewards_page',text:body,links,
+    nextOffset:offset + body.length < text.length ? offset + body.length : null};
+}
+
 export default defineSkill({
+  readShoppingRewards: fn({
+    summary:'Read the displayed Capital One Shopping Rewards balance, savings or redemption catalog from the open Rewards page.',
+    input:z.object({offset:z.number().int().nonnegative().optional(),maxChars:z.number().int().positive().max(20000).optional()}),
+    handler:readShoppingRewards,
+  }),
   activateOffer: fn({
     summary: "build the activation URL from an offerId.",
     input: z.any().optional(),
@@ -266,13 +329,14 @@ export default defineSkill({
     handler: async (params) => captureMilesToken(params),
   }),
   getMerchantOffers: fn({
-    summary: "group offers across web + miles for one merchant.",
-    input: z.any().optional(),
+    summary: "Find a merchant in the active Capital One feed. Shopping uses the location from an observed feed request or the supplied state and ZIP. Returns each feed status, coverage, and available exclusions.",
+    input: z.object({merchant:z.string().trim().min(1), state:locationFields.state.optional(), zipcode:locationFields.zipcode.optional(), pages,
+      includeWeb:z.boolean().optional(), includeMiles:z.boolean().optional()}),
     handler: async (params) => getMerchantOffers(params),
   }),
   listAllOffers: fn({
-    summary: "★ main entry. Web feed crawl across pages.",
-    input: z.any().optional(),
+    summary: "Read Capital One Shopping offer pages for a US state and ZIP, with feed coverage and available exclusions.",
+    input: z.object({...locationFields, pages}),
     handler: async (params) => listAllOffers(params),
   }),
   listMilesOffers: fn({

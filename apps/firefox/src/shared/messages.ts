@@ -20,7 +20,24 @@ import type { Provider, RegistrySkill, UserSkill } from "./types";
 
 export type HeaderBag = Record<string, string>;
 
+export const ntfyPriorities = ["low", "normal", "high", "urgent"] as const;
+
+export type NtfyAgentChannel = { id: string; name: string };
+export type NtfyAgentStatus = { accountId?: string; channels: NtfyAgentChannel[] };
+
 export type MessageMap = {
+  "sw:ntfy_channels": { request: void; response: NtfyAgentStatus };
+  "sw:ntfy_send": {
+    request: {
+      accountId: string;
+      channelId: string;
+      channelName: string;
+      title: string;
+      message: string;
+      priority?: typeof ntfyPriorities[number];
+    };
+    response: { sent: true; id: string };
+  };
   "cs:external": {request:{op:"info"|"tools"|"call";documentId?:string;name?:string;arguments?:unknown;requestId?:string;ifVersion?:string};response:any};
   "sw:search_web": {request:{query:string;requestId:string;accountId:string};response:import("./search").SearchReply};
   "sw:search_abort": {request:{requestId:string};response:void};

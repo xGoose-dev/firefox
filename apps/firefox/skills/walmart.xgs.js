@@ -1,10 +1,11 @@
 // ==XGooseSkill==
 // @name walmart
 // @namespace walmart
-// @version 0.2.1
-// @description Browser-session product, reviews, account and order page reader.
+// @version 0.2.2
+// @description Walmart and Walmart Business product, review, account, membership and cart reader.
 // @match https://www.walmart.com/*
-// @detect location.hostname.endsWith('walmart.com')
+// @match https://business.walmart.com/*
+// @detect ['www.walmart.com','business.walmart.com'].includes(location.hostname)
 // @primary readCurrentPage
 // @connect <self>
 // ==/XGooseSkill==
@@ -130,4 +131,114 @@ if(CONFIG.name==='target'){
   return{status:'ok',requestId:request.id,products:found.map((p,i)=>({id:p.tcin,position:i+1,title:p.item.product_description.title,url:location.origin+'/p/-/A-'+p.tcin,price:p.price,ratings:p.ratings_and_reviews,availability:p.fulfillment,image:p.item.enrichment?.image_info?.primary_image?.url}))};
  });
 }
+const businessHome = 'https://business.walmart.com';
+const onBusiness = () => location.hostname === 'business.walmart.com';
+
+function walmartPageState(doc, url) {
+ const path = new URL(url).pathname;
+ if (/^\/blocked(?:\/|$)/.test(path) || /robot or human\?/i.test(doc.title || '') || doc.querySelector('#blockScript')) {
+  return 'verification_required';
+ }
+ if (/^\/(?:account\/)?(?:login|signin|sign-in)(?:\/|$)/.test(path) ||
+     (/sign in|log in/i.test(doc.title || '') && doc.querySelector('form input[type="password"]'))) {
+  return 'login_required';
+ }
+}
+
+function walmartPageTarget(url) {
+ const target = new URL(url, location.href);
+ if (target.origin !== location.origin) throw Error('Open this store in its own tab first.');
+ return target;
+}
+
+async function walmartDocument(target) {
+ if (target.href === location.href) return {doc: document, url: target.href};
+ const response = await fetch(target.href, {credentials: 'include'});
+ const url = response.url || target.href;
+ const destination = new URL(url);
+ if (destination.origin !== location.origin) {
+  if (['walmart.com','www.walmart.com','business.walmart.com','identity.walmart.com'].includes(destination.hostname) &&
+      /login|signin|sign-in|authorize/.test(destination.pathname)) return {status: 'login_required', url};
+  throw Error(`Unexpected store redirect: ${destination.origin}`);
+ }
+ if (response.status === 429) throw Error(`HTTP 429: ${target.href}`);
+ const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+ const status = walmartPageState(doc, url);
+ if (status) return {status, url};
+ if (!response.ok) throw Error(`HTTP ${response.status}: ${target.href}`);
+ return {doc, url};
+}
+
+async function walmartProducts(url, a, continuation) {
+ const target = walmartPageTarget(url);
+ const {doc, url: source, status} = await walmartDocument(target);
+ const interrupted = status || walmartPageState(doc, source);
+ if (interrupted) return {status: interrupted, url: target.href};
+ const result = page(doc, a, source);
+ if (target.href !== location.href && !result.products.length && !result.reviews.length) {
+  return {...result, status: 'navigation_required', next: {url: source, function: continuation, args: {...a, url: source}}};
+ }
+ return result;
+}
+skill.searchProducts = entry('Search Walmart products in the active store session.', z.object({query:z.string(),url:z.string().optional(),sort:z.enum(['relevance','price_asc','price_desc','rating','newest']).optional(),page:z.number().int().positive().optional(),...opts}), a => walmartProducts(searchURL(a), a, 'searchProducts'), {query:'coffee mug'});
+skill.getProduct = entry('Read the current or supplied product page in the active Walmart store.', z.object({url:z.string().optional(),...opts}), a => walmartProducts(a.url || location.href, a, 'getProduct'));
+skill.readCurrentPage = entry('Read rendered Walmart products, reviews, sort controls and source links.', z.object(opts), a => walmartProducts(location.href, a, 'readCurrentPage'));
+
+async function walmartReviews(a) {
+ const target = walmartPageTarget(a.url || location.href);
+ const {doc, url, status} = await walmartDocument(target);
+ const interrupted = status || walmartPageState(doc, url);
+ if (interrupted) return {status: interrupted, url: target.href};
+ const result = page(doc, a, url);
+ const reviewLinks = result.links.filter(link => /review|next/i.test(link.url + ' ' + link.label));
+ const selection = paginate(result.reviews, a);
+ const output = {url, ...selection, links: reviewLinks, text:result.text, nextTextOffset:result.nextTextOffset};
+ if (selection.items.length || selection.totalLoaded) return {...output, status:'ok'};
+ const productId = new URL(url).pathname.match(/^\/ip\/(?:[^/]+\/)?(\d+)\/?$/)?.[1];
+ const reviewPage = productId && reviewLinks.find(link => {
+  const candidate = new URL(link.url);
+  return candidate.origin === target.origin &&
+   candidate.pathname.match(/^\/reviews\/product\/(\d+)\/?$/)?.[1] === productId;
+ });
+ const retailReviewUrl = target.hostname === 'www.walmart.com' && productId
+  ? new URL(`/reviews/product/${productId}`, target.origin).href : null;
+ const nextUrl = reviewPage?.url || retailReviewUrl || (target.href !== location.href ? url : null);
+ if (!nextUrl) return {...output, status:'reviews_not_visible'};
+ return {...output, status:'navigation_required', next:{url:nextUrl,function:'readReviews',args:{...a,url:nextUrl}}};
+}
+skill.readReviews = entry('Read actual Walmart review bodies and native review links. Status describes review availability.', z.object({url:z.string().optional(),...opts}), walmartReviews);
+
+async function walmartBusinessPage(a, path, method) {
+ const target = new URL(a.url || path, businessHome);
+ if (target.origin !== businessHome) throw Error('Use a Walmart Business URL.');
+ if (!onBusiness()) return {status:'navigation_required', url:target.href, next:{url:target.href,function:method,args:a}};
+ const {doc, url, status} = await walmartDocument(walmartPageTarget(target.href));
+ const interrupted = status || walmartPageState(doc, url);
+ if (interrupted) return {status:interrupted,url:target.href};
+ const root = doc.querySelector('main,[role="main"],#maincontent');
+ const content = cleanText(root);
+ if (!content) {
+  if (target.href === location.href) return {status:'page_not_loaded',url};
+  return {status:'navigation_required',url,next:{url:target.href,function:method,args:a}};
+ }
+ const accountControls = [...doc.querySelectorAll('header a,header button')].map(el => el.getAttribute('aria-label') || text(el));
+ const accountStatus = accountControls.some(label => /^sign in(?: account| or create account)?$/i.test(label.trim())) ? 'signed_out'
+  : accountControls.some(label => /^sign out$/i.test(label)) ? 'signed_in' : 'unknown';
+ const offset = a.textOffset ?? 0;
+ const body = content.slice(offset,offset + (a.maxChars ?? 12000));
+ const links = [...root.querySelectorAll('a[href]')].flatMap(anchor => {
+  const href = new URL(anchor.getAttribute('href'), url);
+  return href.origin === businessHome ? [{url:href.href,label:text(anchor)}] : [];
+ });
+ return {status:'ok',url,title:doc.title,accountStatus,text:body,links,
+  nextTextOffset:offset + body.length < content.length ? offset + body.length : null};
+}
+const walmartBusinessOptions = z.object({url:z.string().url().optional(),textOffset:opts.textOffset,maxChars:opts.maxChars});
+skill.readBusinessMembership = entry('Read the Walmart Business+ plan page, with displayed prices, trials and benefits.', walmartBusinessOptions,
+ a => walmartBusinessPage(a,'/plus','readBusinessMembership'));
+skill.readBusinessCart = entry('Read Walmart Business cart contents, fulfillment and displayed totals. Uses the active Business session.', walmartBusinessOptions,
+ a => walmartBusinessPage(a,'/cart','readBusinessCart'));
+skill.readBusinessOffers = entry('Read displayed promotions on the Walmart Business home page or an open Business offer page.', walmartBusinessOptions,
+ a => walmartBusinessPage(a,'/','readBusinessOffers'));
+
 export default defineSkill(skill,{instructions:'Use skill_call with the current browser session. Search returns source order including sponsored rows. Follow navigation_required.url in a browser, then readCurrentPage. Use nextOffset for product lists and nextTextOffset for body text. Native links continue reviews, profile and orders. readImages is a separate image hint. Account/order functions read the page actually open. Shopify Ajax functions use store cookies and locale; no developer token or OAuth.'});

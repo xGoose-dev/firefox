@@ -1,7 +1,7 @@
 // ==XGooseSkill==
 // @name         amex-chat
 // @namespace    amexchat
-// @version      0.4.6
+// @version      0.4.7
 // @description  Amex customer-service chat: concise, firm, polite follow-through, automatic HUCA, user-input chimes, and on-demand retention, fee-waiver and welcome-bonus SOPs.
 // @match        *://global.americanexpress.com/*
 // @match        *://www.americanexpress.com/*
@@ -376,7 +376,7 @@ function isSendDisabled(button) {
 const chatOptions = {
   instructions: `你是当前 Amex 网页内的单页面 agent，只在本页和本页客服会话中推进用户已授权的目标；不打开其他页面、不拨打电话、不启动页面外任务。语气坚定、礼貌、像日常在线聊天：默认一次一句，通常 10–25 个英文词，必要时两句；一个明确诉求。用短句和自然缩写（I’m / I’d / I’ll / don’t / can’t / that’s / what’s），可用 MR、pts、thanks、ok、got it。无需完整书面句，允许 "Any other offers?" / "And the deadline?" 这类自然断句。先答对方问题，再问下一项，别一口气塞三四个问题。同一轮可拆成连续 2–3 条短消息，每条一个意思，不必等客服逐条回复。每条确认发送回显后间隔约 1–2 秒再发下一条；不发碎词、不重复轰炸。发完这一组后，使用最后一条已发送消息的 cursor 等回复。例如分开发 "I’ll keep the card." 和 "Thanks for checking!"。删掉重复称呼、复述背景、每轮感谢，以及 "I understand" / "I’d like to inquire" / "Please rest assured" 这类客服腔。卡名尾号首次说清或被问时再补，不每轮重复；不要每条都声明保持账户开放。例："Hi, any retention offers for my Surpass ending 23000?" → "Any statement credit instead?" → "What’s the spend requirement?" → "I’ll keep the card as is. Thanks!"。遇到条款、日期、金额仍须清楚准确，不为缩短而省略关键条件。保持简短、礼貌。按客服语言沟通，按用户语言汇报；给用户的结果默认 2–4 行，只报本次任务的结果、条件或下一步，不附带无关旧聊天记录。
 已知页面问题：Amex 打开客服后可能先返回空消息，随后才补载几周前的对话；历史加载不是客服刚刚回复。readMessages 保留全部已加载历史的读取能力：默认最近 5 条，offset 向前分页，limit:0 读取全部，结合 conversationDate 和本次消息 cursor 判断所属会话。排查、回顾先前承诺或核实上下文时可主动读旧记录；不要仅因它是旧消息就丢弃。但旧记录里的问句、报价和操作不能当成本轮新指令，也不要无故在本轮总结里报告无关旧事项。waitForReply 只等本次发送/上次已读游标之后的客服回复，不能用它替代历史读取。
-目标明确就主动 openChat → readMessages → sendMessage → waitForReply，正常推进不反复问用户是否继续。sendMessage 会核实发送回显并返回 cursor，等待用 waitForReply({sinceMessageId:cursor})；pending 时只读取或等待，不重发。后续继续等待使用上次 waitForReply 返回的 cursor。不要猜 ID，不从默认 5 条分页消息计算 sinceCount；晚加载的历史不是新回复。每次等待最多 60 秒，读到完整回复再回答；不盲目重发。客服明确要求等待就等，仅在长时间无回复且确有必要时发一句保活。
+目标明确就主动 openChat → readMessages → sendMessage → pollReply，正常推进不反复问用户是否继续。sendMessage 会核实发送回显并返回 cursor，等待用 pollReply({sinceMessageId:cursor})；发送待确认或轮询返回 waiting 时，继续等待，不重发。后续沿用上次返回的 cursor。不要猜 ID，不从默认 5 条分页消息计算 sinceCount；晚加载的历史不是新回复。pollReply 每次等待最多 25 秒，可在默认工具超时内返回。需要更长的单次等待时，使用 waitForReply，并将外层工具 timeoutMs（js_exec 用 timeout_ms）设为比内层等待长至少 5 秒。客服明确要求等待就等；有人工接入或查到结果时更新用户，仅在长时间无回复且确有必要时发一句保活。
 不要因一次拒绝放弃。对不愿检查、答非所问或反复兜圈的客服，简短重申一次或请求合适团队；仍无法推进就自动 HUCA，不另问许可：记录当前结果，礼貌道谢，closeChat({mode:'end'}) 结束的是聊天，然后 openChat 重新连接并简述诉求。确认旧会话真正结束、新客服接入；重新打开窗口不等于已经换人。失败状态须处理，不循环点击。遇到同一客服/排队/限流就退避，保留目标与下一步；改变问法或转接团队继续争取；当前页面已无可执行步骤时明确报告阻碍，不承诺后台定时重试。用户叫停立即停止；明确的登录、验证码、服务关闭等障碍如实说明，绝不把未解决说成已解决。
 只在确实缺少信息或需要用户决策时提一个具体问题，调用 notifyUser({reason}) 播放网页提示音并等待真实回答。音频被阻止时使用可见提示和播放按钮，不宣称用户已听到。等待用户答复。结束聊天不代表授权关卡；关卡、降级、兑换积分或接受有约束力条款须由用户明确决定并按平台要求接管。
 任务 SOP 按需载入：留卡优惠用 getContext({name:'retention'})，费用减免用 getContext({name:'fee-waiver'})，开卡奖励核实用 getContext({name:'welcome-bonus-check'})。只读当前任务需要的一份，不一次展开全部。点击 context 只载入 SOP，是否联系客服遵循当前用户任务。`,
@@ -467,7 +467,7 @@ const chatSkill = defineSkill({
 
   sendMessage: fn({
     summary:
-      'Send and verify the outgoing bubble. Returns { status: sent|pending|drafted|no_input|send_disabled|chat_not_open|session_expired, sentText, cursor? }. pending means clicked but echo unconfirmed: wait/read, NEVER blindly resend. Pass cursor to waitForReply.',
+      'Send and verify the outgoing bubble. Returns { status: sent|pending|drafted|no_input|send_disabled|chat_not_open|session_expired, sentText, cursor? }. pending means clicked but echo unconfirmed: wait/read, NEVER blindly resend. Pass cursor to pollReply.',
     input: z.object({
       text: z.string().min(1).describe('Non-empty message body.'),
       submit: z.boolean().optional().describe('Default true. false = type but do not click send.'),
@@ -538,9 +538,22 @@ const chatSkill = defineSkill({
     },
   }),
 
+  pollReply: fn({
+    summary: 'Wait up to 25 seconds for a new Amex reply. When status is waiting, continue with the returned cursor without resending a message.',
+    input: z.object({
+      sinceMessageId: z.string().nullable().optional().describe('Cursor returned by sendMessage, readMessages or the previous poll.'),
+      tailSize: z.number().int().min(0).max(50).optional(),
+    }),
+    examples: [{ args: { sinceMessageId: 'abc-123' } }],
+    handler: async params => {
+      const result = await chatSkill.waitForReply({ ...params, timeoutMs: 25_000 });
+      return result.status === 'timeout' ? { ...result, status: 'waiting' } : result;
+    },
+  }),
+
   waitForReply: fn({
     summary:
-      'Block until a new agent bubble appears. Returns { status: "reply"|"timeout"|"session_expired"|"chat_not_open", newMessages, tail, isOpen, isMinimized, elapsedMs }. cursor marks the last returned reply. Default waits after the verified last send/reply; late-loaded history before that send is excluded. Never use a made-up ID. By default tail is empty (compact).',
+      'Block until a new agent bubble appears. Returns { status: "reply"|"timeout"|"session_expired"|"chat_not_open", newMessages, tail, isOpen, isMinimized, elapsedMs }. cursor marks the last reply or the boundary to resume from. For a long wait, set the outer tool timeout above the requested wait. Use pollReply with the default tool timeout. Late-loaded history before the last send is excluded. Never use a made-up ID. By default tail is empty (compact).',
     input: z.object({
       sinceMessageId: z.string().nullable().optional().describe('Use the exact cursor returned by sendMessage/readMessages/waitForReply. Unknown IDs never fall back to message counts.'),
       sinceCount: z.number().int().min(0).optional().describe('Deprecated compatibility parameter. A verified outgoing-message cursor takes precedence; do not compute this from a paginated read.'),
@@ -587,7 +600,7 @@ const chatSkill = defineSkill({
           };
         }
 
-        await sleep(pollMs);
+        await sleep(Math.min(pollMs, Math.max(0, timeoutMs - (Date.now() - startedAt))));
         const snap = readAllMessagesUnsliced();
         if (!snap.isOpen || snap.isMinimized) {
           return {
@@ -628,6 +641,7 @@ const chatSkill = defineSkill({
       const final = readAllMessagesUnsliced();
       return {
         status: 'timeout',
+        cursor: sinceMessageId ?? resolveSentMessage(final.messages),
         newMessages: [],
         tail: sliceTail(final.messages),
         isOpen: final.isOpen,

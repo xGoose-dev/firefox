@@ -1,7 +1,7 @@
 // ==XGooseSkill==
 // @name         x
 // @namespace    x
-// @version      0.2.9
+// @version      0.2.10
 // @description  Search and read posts, conversations, profiles and timelines with X’s browser-session GraphQL API.
 // @match        https://x.com/*
 // @match        https://www.x.com/*
@@ -521,7 +521,7 @@ async function query(operation,changes={},a={}) {
   return normalized;
 }
 
-function nativePage(operation, variables, missing) {
+function nativePage(operation, variables) {
   let url;
   if (operation === 'SearchTimeline' && typeof variables.rawQuery === 'string') {
     url = new URL('/search', location.origin);
@@ -529,17 +529,62 @@ function nativePage(operation, variables, missing) {
   } else if (operation === 'TweetDetail' && /^\d+$/.test(String(variables.focalTweetId))) {
     url = new URL('/i/web/status/' + variables.focalTweetId, location.origin);
   }
-  if (!url) throw fault('operation_not_observed', 'Open the matching X page to observe its ' + operation + ' request.');
-  return {status:'navigation_required', operation, url:url.href, ...(missing ? {missing} : {}),
-    instruction:'Open this URL in another tab and call x.readObserved there with the same operation and variables. With peer tools, spawn_agent can open the tab and wait_agents can retrieve the result.'};
+  return url;
+}
+
+function matchesNativePage(operation, variables, url) {
+  const current = new URL(location.href);
+  if (operation === 'TweetDetail') {
+    return current.pathname.match(/\/status\/(\d+)(?:\/|$)/)?.[1] === String(variables.focalTweetId);
+  }
+  return current.pathname.replace(/\/$/, '') === url.pathname && current.searchParams.get('q') === url.searchParams.get('q') &&
+    (current.searchParams.get('f') || 'top') === url.searchParams.get('f');
+}
+
+function visiblePosts(options, limit) {
+  const posts = new Map();
+  for (const article of document.querySelectorAll('article[data-testid="tweet"]')) {
+    const time = article.querySelector('[data-testid="User-Name"]')?.querySelector('a[href*="/status/"] time');
+    const href = time?.closest('a')?.getAttribute('href');
+    if (!href) continue;
+    const url = new URL(href, location.origin);
+    const match = url.pathname.match(/^\/([\w]+)\/status\/(\d+)\/?$/);
+    if (url.origin !== location.origin || !match || posts.has(match[2])) continue;
+    const [, author, id] = match;
+    const body = article.querySelector('[data-testid="tweetText"]');
+    const content = body?.innerText || body?.textContent;
+    posts.set(id, source({id, kind:'post', title:`@${author}`, author,
+      url:`https://x.com/${author}/status/${id}`, text:content, publishedAt:time.getAttribute('datetime'),
+      scope:'loaded_post', method:'dom', complete:false, access:'session'}, options));
+    if (posts.size >= limit) break;
+  }
+  return [...posts.values()];
+}
+
+function xContinuation(method, {signal, ...args}) {
+  return {next:{function:method,args}, instruction:`Open this URL in another tab and call x.${method} there with the same arguments.`};
 }
 
 async function readX(operation, variables, options) {
   try {
     return await query(operation, variables, options);
   } catch (error) {
-    if (error.code !== 'operation_not_observed') throw error;
-    return nativePage(operation, variables, error.missing);
+    if (!['operation_not_observed','access_denied','login_required'].includes(error.code)) throw error;
+    const url = nativePage(operation, variables);
+    if (!url) throw error;
+    const matches = matchesNativePage(operation, variables, url);
+    if (matches && !options.raw && !variables.cursor &&
+        !(operation === 'SearchTimeline' && variables.product === 'People')) {
+      const visibleLimit = operation === 'TweetDetail' ? 20 : variables.count ?? 10;
+      const sources = visiblePosts(options, visibleLimit);
+      if (sources.length && (operation !== 'TweetDetail' || sources.some(post => post.id === String(variables.focalTweetId)))) {
+        return result(sources, {status:'ok', operation, scope:'loaded_posts_only', nextCursor:null, complete:false});
+      }
+    }
+    const status = error.code === 'operation_not_observed' ? (matches ? 'content_not_loaded' : 'navigation_required') : error.code;
+    const {function:method = 'readObserved', ...args} = options;
+    return result([], {status, operation, url:url.href, ...(error.missing ? {missing:error.missing} : {}),
+      ...(status === 'navigation_required' ? xContinuation(method, method === 'readObserved' ? {operation,variables} : args) : {})});
   }
 }
 
@@ -552,23 +597,28 @@ async function getXPost(a) {
       if (error.code !== 'operation_not_observed') throw error;
     }
   }
-  const page = await readX('TweetDetail', {focalTweetId: id}, a);
-  if (page.status === 'navigation_required') return page;
+  const page = await readX('TweetDetail', {focalTweetId: id}, {...a,function:'getPost'});
+  if (page.status && page.status !== 'ok') return page;
   const post = page.sources.find(source => source.kind === 'post' && source.id === id);
   if (!post) throw fault('post_unavailable', 'X did not return the requested post in the conversation.');
   return {...page, sources: [post], nextCursor: null, coverage: 'Requested post only.'};
 }
 
 const skill={
-  searchPosts:siteFn('Search X posts using the current browser session. Supports Top, Latest and cursor pagination.',z.object({
+  searchPosts:siteFn('Search X posts using the current browser session. The matching native search page can supply loaded posts when GraphQL is unavailable.',z.object({
     query:z.string().min(1).max(500),product:z.enum(['Top','Latest','People','Photos','Videos']).default('Latest'),...timeline,
-  }),a=>readX('SearchTimeline',{rawQuery:a.query,product:a.product,count:a.count,cursor:a.cursor},a),[{args:{query:'local LLM lang:en -filter:replies',count:5,product:'Latest'}}]),
+  }),a=>readX('SearchTimeline',{rawQuery:a.query,product:a.product,count:a.count,cursor:a.cursor},{...a,function:'searchPosts'}),[{args:{query:'local LLM lang:en -filter:replies',count:5,product:'Latest'}}]),
   getPost:siteFn('Read one X post by ID or status URL, including available long note text.',z.object({id:postIdentifier,...readOptions}),getXPost),
-  getConversation:siteFn('Read one page of a post’s conversation, including returned replies and quoted posts.',z.object({id:postIdentifier,...timeline}),a=>readX('TweetDetail',{focalTweetId:String(a.id),cursor:a.cursor},a)),
+  getConversation:siteFn('Read one page of a post’s conversation, including returned replies and quoted posts.',z.object({id:postIdentifier,...timeline}),a=>readX('TweetDetail',{focalTweetId:String(a.id),cursor:a.cursor},{...a,function:'getConversation'})),
   searchUsers:siteFn('Search accounts by name or keyword.',z.object({query:z.string().min(1),...timeline}),a=>skill.searchPosts.handler({...a,product:'People'})),
   getReplies:siteFn('Search posts in a conversation; directOnly selects replies to the focal post. Search coverage follows X search results.',z.object({id:postIdentifier,directOnly:z.boolean().default(false),...timeline}),async a=>{
     const page=await skill.searchPosts.handler({query:`conversation_id:${a.id}`,product:'Latest',count:a.count,cursor:a.cursor,signal:a.signal});
-    if(page.status==='navigation_required')return page;
+    if(page.status && page.status !== 'ok') {
+      return page.next ? {...page,...xContinuation('getReplies',a)} : page;
+    }
+    if (a.directOnly && page.scope === 'loaded_posts_only') {
+      return result([], {status:'reply_relationship_not_loaded', scope:page.scope, complete:false});
+    }
     page.sources=page.sources.filter(s=>s.kind==='post'&&s.id!==a.id&&(!a.directOnly||s.parentId===a.id));
     return page;
   }),
@@ -599,18 +649,9 @@ const skill={
     {args:{operation:'TweetDetail',variables:{focalTweetId:'1900000000000000000'}}},
   ]),
   readCurrent:siteFn('Read only the currently loaded posts/conversation without a captured API operation. Loaded-page coverage is explicit.',reading,a=>{
-    const articles=[...document.querySelectorAll('article[data-testid="tweet"]')].slice(0,20);
-    if(!articles.length)return currentPage(['main','[data-testid="primaryColumn"]'],a);
-    return result(articles.map(article=>{
-      const link=article.querySelector('a[href*="/status/"] time')?.closest('a');
-      const href=link?.getAttribute('href');
-      const body=article.querySelector('[data-testid="tweetText"]');
-      return source({id:href?.match(/status\/(\d+)/)?.[1],kind:'post',
-        title:article.querySelector('[data-testid="User-Name"]')?.textContent?.trim()||'X post',
-        url:href?new URL(href,location.origin).href:location.href,text:body?.innerText||body?.textContent||'',
-        publishedAt:article.querySelector('time')?.getAttribute('datetime'),scope:'loaded_post',method:'dom',complete:false,access:'session',
-      },a);
-    }),{scope:'loaded_posts_only',complete:false});
+    const sources = visiblePosts(a, 20);
+    if (!sources.length) return currentPage(['main','[data-testid="primaryColumn"]'], a);
+    return result(sources, {scope:'loaded_posts_only', complete:false});
   }),
   getCapabilities:siteFn('List currently observed read operations and missing ones, without exposing session headers, cookies or query variables.',empty,()=>{
     const observed=[...new Set(xRequests().map(r=>{
@@ -621,4 +662,4 @@ const skill={
   }),
   getRateLimit:siteFn('Inspect request budgets and server cooldown.',empty,()=>client.status()),
 };
-export default defineSkill(skill,{instructions:READING_INSTRUCTIONS+' Prefer readObserved for native X GraphQL. Use SearchTimeline with rawQuery and product for search, and TweetDetail with focalTweetId to read a post and its conversation. Use the returned timeline cursor as variables.cursor for the next page. If a call returns navigation_required, follow its instructions to run the read in another X tab while preserving the current page. Use getPost or getConversation before readPostImages when you need selected images.'});
+export default defineSkill(skill,{instructions:READING_INSTRUCTIONS+' Use searchPosts, getPost or getConversation for source cards, and readObserved for original GraphQL JSON. Use the returned cursor for native pagination. When navigation_required returns a URL, open it in a separate X tab and repeat the requested read there. loaded_posts_only describes the visible posts from that matching X page. An empty sources array with a status describes the X read outcome; any external sources should retain their own site names and links. Use getPost or getConversation before readPostImages when you need selected images.'});

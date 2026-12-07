@@ -1,3 +1,5 @@
+import { withDeadline } from "@/shared/deadline";
+import { createNtfyTool } from "./ntfyTool";
 import {createSearchTool} from "./searchTool";
 import {createNotificationTool} from "./notificationTool";
 import {isAgentPage} from "@/shared/peers";
@@ -57,12 +59,16 @@ export async function createAgent(opts: {
 }): Promise<AgentBundle> {
   const coreSettings = await projectToCoreSettings(opts.settings);
   const searchAccountId=coreSettings.hostedAccountId ?? (await send("sw:account_get",undefined).catch(()=>null))?.user.id;
-  const notifications=await send("sw:notification_status",undefined).catch(()=>({enabled:false}));
+  const [notifications, ntfy] = await Promise.all([
+    send("sw:notification_status", undefined).catch(() => ({ enabled: false })),
+    searchAccountId ? withDeadline(send("sw:ntfy_channels", undefined), 1500, "ntfy channel lookup timed out").catch(() => undefined) : undefined,
+  ]);
   const tools = [
     ...buildCoreTools({ memory: chromeMemoryPort, origin: chromeOriginPort }),
     ...(isAgentPage() ? [] : buildLegacyTools()),
     ...(opts.peerTools ?? []),
     createSearchTool(searchAccountId),
+    ...(ntfy ? createNtfyTool(ntfy) : []),
     ...(notifications.enabled?[createNotificationTool(opts.notificationRunId??crypto.randomUUID(),opts.notificationTabId)]:[]),
   ];
   const fetchProvider=opts.settings.provider==="xgoose-hosted"?createChromeProviderFetch({hostedAccountId:coreSettings.hostedAccountId}):getFetchImpl();

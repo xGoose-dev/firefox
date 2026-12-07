@@ -1,7 +1,7 @@
 // ==XGooseSkill==
 // @name         delta-awards
 // @namespace    delta
-// @version      0.1.1
+// @version      0.1.2
 // @description  Delta SkyMiles award offers through rm-offer-gql: miles, available seats, trip summaries, original price fields and multi-date searches in the current browser session.
 // @match        https://www.delta.com/*
 // @primary      searchOffers
@@ -31,7 +31,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 const QUERY="query ($offerSearchCriteria: OfferSearchCriteriaInput!) {\n  gqlSearchOffers(offerSearchCriteria: $offerSearchCriteria) {\n    gqlOffersSets {\n      trips {\n        tripId\n        originAirportCode\n        destinationAirportCode\n        scheduledDepartureLocalTs\n        stopCnt\n      }\n      offers {\n        offerId\n        soldOut\n        additionalOfferProperties { fareType soldOut unavailableForSale }\n        offerItems {\n          retailItems {\n            retailItemMetaData {\n              fareInformation {\n                availableSeatCnt\n                farePrice {\n                  totalFarePrice {\n                    milesEquivalentPrice { mileCnt }\n                  }\n                }\n              }\n            }\n          }\n        }\n      }\n    }\n  }\n}";
-const trip=z.object({origin:z.string(),destination:z.string(),date:z.string()});
+const trip=z.object({origin:z.string(),destination:z.string(),date:z.string().date()});
 const input=z.object({trips:z.array(trip).min(1),adults:z.number().int().min(1).max(9).optional(),fareType:z.string().optional(),nonstop:z.boolean().optional(),maxMiles:z.number().positive().optional(),minSeats:z.number().int().positive().optional(),page:z.number().int().positive().optional(),limit:z.number().int().positive().optional()});
 const list=value=>Array.isArray(value)?value:value?[value]:[];
 function captured() {
@@ -55,8 +55,18 @@ function buildRequest(p,seed) {
  if(p.fareType)offers.flightRequestCriteria.sortByBrandId=p.fareType;
  return body;
 }
-function normalize(data,p={}) {
- if(data.errors?.length)throw new Error(data.errors.map(error=>error.message).join('; '));
+function decodeOffers(data, p={}) {
+ const errors = data.errors ?? [];
+ if (errors.length) {
+  const causes = errors.flatMap(error => {
+   const detail = error.extensions?.errors;
+   return detail?.code === 'ROF4002' && detail.moreInfo?.length
+    ? detail.moreInfo.map(cause => String(cause.code)) : ['unknown'];
+  });
+  if (causes.length && causes.every(code => code === '376')) return {status:'invalid_departure_or_connection', code:'376'};
+  if (causes.length && causes.every(code => code === '404')) return {status:'no_offers', code:'404', offers:[]};
+  throw new Error(errors.map(error => error.message).join('; '));
+ }
  const sets=data.data?.gqlSearchOffers?.gqlOffersSets;
  if(!Array.isArray(sets))throw new Error('Delta response missing gqlSearchOffers.gqlOffersSets');
  const offers=[];
@@ -73,20 +83,23 @@ function normalize(data,p={}) {
    offers.push({offerId:offer.offerId,fareType:properties.fareType,miles,seats,prices:price,trips:set.trips ?? []});
   }
  }
- return offers.sort((a,b)=>a.miles-b.miles);
+ return {status:'ok',offers:offers.sort((a,b)=>a.miles-b.miles)};
 }
 async function searchOffers(p) {
+ const earliestToday = new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString().slice(0,10);
+ const pastDates = p.trips.filter(trip => trip.date < earliestToday).map(trip => trip.date);
+ if (pastDates.length) return {status:'departure_date_in_past', dates:[...new Set(pastDates)], trips:p.trips};
  const seed=captured();
  const headers={'Content-Type':'application/json',accept:'application/json',airline:'DL',applicationid:'DC',channelid:'DCOM',authorization:'GUEST',transactionid:crypto.randomUUID(),'x-app-route':'search','x-app-type':'dcom-shop'};
  for(const [key,value] of Object.entries(seed?.headers ?? {}))if(['authorization','airline','applicationid','channelid','x-app-route','x-app-type'].includes(key.toLowerCase()))headers[key.toLowerCase()]=value;
  const response=await fetch(ENDPOINT,{method:'POST',credentials:'include',headers,body:JSON.stringify(buildRequest(p,seed?.body))});
  if(!response.ok)throw new Error(`Delta offers HTTP ${response.status}`);
- const offers=normalize(await response.json(),p);
- return {offers,trips:p.trips,adults:p.adults ?? 1,page:p.page ?? 1,source:ENDPOINT};
+ const result=decodeOffers(await response.json(),p);
+ return {...result,trips:p.trips,adults:p.adults ?? 1,page:p.page ?? 1,source:ENDPOINT};
 }
 export default defineSkill({
  searchOffers:fn({summary:'Search one-way, return or multi-city SkyMiles offers; returns miles, seats and original price fields.',input,examples:[{args:{trips:[{origin:'ATL',destination:'LHR',date:'2026-12-01'}],adults:2}}],handler:searchOffers}),
- readCurrentOffers:fn({summary:'Read the most recent captured Delta offer response with its actual GraphQL price fields.',input:z.object({maxMiles:z.number().positive().optional(),minSeats:z.number().int().positive().optional()}),handler:p=>{const seed=captured();if(!seed)throw new Error('Run a Delta miles search on this page first.');const response=globalThis.__xgoose.getNetworkRequestDetail(seed.request.id,'response');const data=typeof response.body==='string'?JSON.parse(response.body):response.body;return {offers:normalize(data,p),source:ENDPOINT};}}),
- scanDates:fn({summary:'Search the same itinerary on several departure dates, preserving each return-leg offset.',input:input.extend({dates:z.array(z.string()),delayMs:z.number().nonnegative().optional()}),handler:async p=>{const results=[],start=Date.parse(p.trips[0].date);for(const date of p.dates){const shift=Date.parse(date)-start;const trips=p.trips.map(trip=>({...trip,date:new Date(Date.parse(trip.date)+shift).toISOString().slice(0,10)}));results.push({date,...await searchOffers({...p,trips})});if(p.delayMs)await new Promise(resolve=>setTimeout(resolve,p.delayMs));}return {results};}}),
- normalizeOffers:fn({summary:'Normalize a captured rm-offer-gql response, retaining its price fields.',input:z.object({data:z.any(),filters:input.partial().optional()}),handler:p=>({offers:normalize(p.data,p.filters)})}),
-},{instructions:'积分价格、座位数和 prices 来自 Delta 实际报价。沿用页面已捕获的 gqlSearchOffers 查询可保留该页面请求的税费字段；初始查询提供 miles 和 seats。'});
+ readCurrentOffers:fn({summary:'Read the most recent captured Delta offer response with its actual GraphQL price fields.',input:z.object({maxMiles:z.number().positive().optional(),minSeats:z.number().int().positive().optional()}),handler:p=>{const seed=captured();if(!seed)throw new Error('Run a Delta miles search on this page first.');const response=globalThis.__xgoose.getNetworkRequestDetail(seed.request.id,'response');const data=typeof response.body==='string'?JSON.parse(response.body):response.body;return {...decodeOffers(data,p),source:ENDPOINT};}}),
+ scanDates:fn({summary:'Search the same itinerary on several departure dates, preserving each return-leg offset.',input:input.extend({dates:z.array(z.string().date()),delayMs:z.number().nonnegative().optional()}),handler:async p=>{const results=[],start=Date.parse(p.trips[0].date);for(const date of p.dates){const shift=Date.parse(date)-start;const trips=p.trips.map(trip=>({...trip,date:new Date(Date.parse(trip.date)+shift).toISOString().slice(0,10)}));results.push({date,...await searchOffers({...p,trips})});if(p.delayMs)await new Promise(resolve=>setTimeout(resolve,p.delayMs));}return {results};}}),
+ normalizeOffers:fn({summary:'Normalize a captured rm-offer-gql response, retaining its price fields.',input:z.object({data:z.any(),filters:input.partial().optional()}),handler:p=>decodeOffers(p.data,p.filters)}),
+},{instructions:'积分价格、座位数和 prices 来自 Delta 实际报价。沿用页面已捕获的 gqlSearchOffers 查询可保留该页面请求的税费字段；初始查询提供 miles 和 seats。日期使用 YYYY-MM-DD。departure_date_in_past 和 invalid_departure_or_connection 表示当前日期或联程条件需要调整；no_offers 表示 Delta 对这次查询没有返回可用报价。'});

@@ -1,7 +1,7 @@
 // ==XGooseSkill==
 // @name bilibili
 // @namespace bilibili
-// @version 0.2.1
+// @version 0.2.2
 // @description B站原生 API：搜索、视频、评论、热门排行、分P字幕、收藏夹、观看历史、关注列表和动态。默认精简结果，支持按需获取原始数据。
 // @match https://www.bilibili.com/*
 // @match https://search.bilibili.com/*
@@ -312,7 +312,7 @@ export default defineSkill({
   ),
   getVideo: read(
     "getVideo",
-    "Read video details, statistics and part CIDs by BVID.",
+    "Read video details, including the UP \u4E3B in data.owner, statistics and part CIDs by BVID.",
     "/x/web-interface/view",
     z.object({ bvid }),
     (a) => ({ bvid: a.bvid }),
@@ -392,16 +392,18 @@ export default defineSkill({
   ),
   getSubtitleTracks: tool2(
     "getSubtitleTracks",
-    "Find subtitle tracks for a 1-based video part.",
+    "Find the UP \u4E3B in data.owner and subtitle tracks in data.subtitle.subtitles for a 1-based video part.",
     z.object({ bvid, page }),
     async (options) => {
       const video = await api("/x/web-interface/view", { bvid: options.bvid });
       const parts = video.pages?.filter((part) => Number(part.page) === options.page) ?? [];
       if (parts.length !== 1 || !parts[0].cid) throw Error(`Video part ${options.page} was missing or ambiguous.`);
       const { cid } = parts[0];
-      const raw = await api("/x/player/wbi/v2", { bvid: options.bvid, cid }, true);
+      const player = await api("/x/player/wbi/v2", { bvid: options.bvid, cid }, true);
+      const raw = pick(player, ["need_login_subtitle", "subtitle"]);
       return output("getSubtitleTracks", raw, (row) => ({
-        ...pick(row, ["need_login_subtitle", "login_mid"]),
+        owner: video.owner && sourceUser(video.owner),
+        ...pick(row, ["need_login_subtitle"]),
         subtitle: row.subtitle && { subtitles: row.subtitle.subtitles?.map((track) => ({
           ...pick(track, ["id", "id_str", "lan", "lan_doc", "ai_type", "ai_status"]),
           subtitle_url: track.subtitle_url?.replace(/^\/\//, "https://")
@@ -411,7 +413,7 @@ export default defineSkill({
   ),
   getSubtitle: tool2(
     "getSubtitle",
-    "Read all timed text segments from a Bilibili subtitle CDN URL.",
+    "Read a track using its subtitle_url. The full array of timed segments ({from, to, content}) is in data.",
     z.object({ url: z.string().url() }),
     async (options) => {
       const u = new URL(options.url);
@@ -425,6 +427,14 @@ export default defineSkill({
       }
       return output("getSubtitle", raw, () => segments.map(select("from", "to", "content", "location")), options, { url: u.href });
     }
+  ),
+  getCurrentAccount: read(
+    "getCurrentAccount",
+    "Read the signed-in Bilibili account\u2019s UID and name.",
+    "/x/web-interface/nav",
+    z.object({}),
+    () => ({}),
+    select("mid", "uname")
   ),
   getFavoriteFolders: tool2(
     "getFavoriteFolders",
@@ -490,4 +500,4 @@ export default defineSkill({
     (a) => ({ host_mid: a.uid, offset: a.offset }),
     dynamicPage
   )
-}, { instructions: "Results under data retain IDs, dates, links and native pagination fields. Use includeRaw:true for the original API data or full text when complete:false marks a preview. getVideo gives the aid for comments and pages[].cid for video parts. For the signed-in account, call getFavoriteFolders() and pass data.list[].id as folderId to getFavoriteItems. getHistory lists watched videos newest first. Pass data.cursor back until it is null. progress is in seconds and -1 means finished. getFollowings lists followed accounts. Keep the same page size when paging. Use bili_user search results with the same UID for follower counts when the profile omits them. A profile signature belongs to the UID and profile URL in that result. If the uploads API denies access, search by UP \u4E3B name and filter by mid for matching indexed videos. Cite Bilibili source URLs." });
+}, { instructions: "Results under data retain IDs, dates, links and native pagination fields. Use includeRaw:true for original source data or full text when complete:false marks a preview. For a video\u2019s UP \u4E3B, use data.owner from getVideo or getSubtitleTracks. Pass data.owner.mid as the UID for the UP \u4E3B\u2019s profile or uploads. getVideo gives the aid for comments and pages[].cid for video parts. For subtitles, pass subtitle_url from an entry in data.subtitle.subtitles directly to getSubtitle. Read the timed segments from getSubtitle(...).data. In a summary, refer to an unidentified speaker as the speaker. Use gendered terms when the source identifies the speaker that way. For getSubtitleTracks, raw contains the native subtitle metadata. For the signed-in account, call getFavoriteFolders() and pass data.list[].id as folderId to getFavoriteItems. getHistory lists watched videos newest first. Pass data.cursor back until it is null. progress is in seconds and -1 means finished. getFollowings lists followed accounts. Keep the same page size when paging. Use bili_user search results with the same UID for follower counts when the profile omits them. A profile signature belongs to the UID and profile URL in that result. If the uploads API denies access, search by UP \u4E3B name and filter by mid for matching indexed videos. Cite Bilibili source URLs." });

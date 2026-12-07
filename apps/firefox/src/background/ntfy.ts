@@ -1,24 +1,27 @@
-import { apiFetch } from "@/shared/account";
-import type { MessageMap } from "@/shared/messages";
+import { apiFetch, getAccount } from "@/shared/account";
+import type { MessageMap, NtfyAgentChannel, NtfyAgentStatus } from "@/shared/messages";
 import { withHostedSession } from "./hostedSession";
 
-let channelCache: { accountId: string; expiresAt: number; result: Promise<string[]> } | undefined;
+let channelCache: { accountId: string; expiresAt: number; result: Promise<NtfyAgentStatus> } | undefined;
 
 async function supported() {
   return (await chrome.runtime.getPlatformInfo()).os !== "android";
 }
 
-export async function listNtfyChannels({ accountId }: { accountId: string }) {
-  if (!await supported()) return [];
+export async function listNtfyChannels(): Promise<NtfyAgentStatus> {
+  if (!await supported()) return { channels: [] };
+  const account = await getAccount();
   const now = Date.now();
-  if (channelCache?.accountId === accountId && channelCache.expiresAt > now) return channelCache.result;
+  if (!account || !(Date.parse(account.accessTokenExpiresAt) > now)) return { channels: [] };
 
-  const result = withHostedSession((account) => apiFetch<{ channels: string[] }>("/me/notifications/agent", {
+  const accountId = account.user.id;
+  if (channelCache?.accountId === accountId && channelCache.expiresAt > now) return channelCache.result;
+  const result = apiFetch<{ channels: NtfyAgentChannel[] }>("/me/notifications/agent", {
     bearer: account.accessToken,
     credentials: "omit",
     redirect: "error",
-    signal: AbortSignal.timeout(3000),
-  }), { accountId }).then((response) => response.ok ? response.data.channels : []);
+    signal: AbortSignal.timeout(1400),
+  }).then((response) => response.ok ? { accountId, channels: response.data.channels } : { channels: [] });
   channelCache = { accountId, expiresAt: now + 15_000, result };
   return result;
 }
@@ -33,6 +36,9 @@ export async function sendNtfy({ accountId, ...payload }: MessageMap["sw:ntfy_se
     body: JSON.stringify(payload),
     signal: AbortSignal.timeout(8000),
   }), { accountId });
-  if (!response.ok) throw new Error(response.error);
+  if (!response.ok) {
+    if (response.status === 409) channelCache = undefined;
+    throw new Error(response.error);
+  }
   return response.data;
 }

@@ -1,9 +1,10 @@
 import { defineTool } from "@xgoose/core";
 import { z } from "zod";
-import { send } from "@/shared/messages";
+import { send, type NtfyAgentStatus } from "@/shared/messages";
 
-export function createNtfyTool(accountId: string | undefined, channels: string[]) {
-  const [first, ...rest] = channels;
+export function createNtfyTool({ accountId, channels }: NtfyAgentStatus) {
+  const channelIds = new Map(channels.map(({ id, name }) => [name, id]));
+  const [first, ...rest] = channelIds.keys();
   if (!accountId || !first) return [];
 
   return [defineTool({
@@ -15,6 +16,8 @@ export function createNtfyTool(accountId: string | undefined, channels: string[]
       message: z.string().trim().min(1).max(1000),
     }),
     label: () => "Send ntfy notification",
-    execute: (input) => send("sw:ntfy_send", { accountId, ...input }),
+    execute: ({ channel, ...message }) => send("sw:ntfy_send", {
+      accountId, channelId: channelIds.get(channel)!, channelName: channel, ...message,
+    }),
   })];
 }

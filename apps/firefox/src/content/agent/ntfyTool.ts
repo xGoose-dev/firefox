@@ -1,6 +1,6 @@
 import { defineTool } from "@xgoose/core";
 import { z } from "zod";
-import { send, type NtfyAgentStatus } from "@/shared/messages";
+import { ntfyPriorities, send, type NtfyAgentStatus } from "@/shared/messages";
 
 export function createNtfyTool({ accountId, channels }: NtfyAgentStatus) {
   const channelIds = new Map(channels.map(({ id, name }) => [name, id]));
@@ -14,6 +14,7 @@ export function createNtfyTool({ accountId, channels }: NtfyAgentStatus) {
       channel: z.enum([first, ...rest]),
       title: z.string().trim().min(1).max(80),
       message: z.string().trim().min(1).max(1000),
+      priority: z.enum(ntfyPriorities).optional().describe("ntfy delivery priority. The default is normal."),
     }),
     label: () => "Send ntfy notification",
     execute: ({ channel, ...message }) => send("sw:ntfy_send", {

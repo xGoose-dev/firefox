@@ -5,6 +5,11 @@ export async function mountNotifications() {
   const input=document.querySelector<HTMLInputElement>("#notificationsEnabled");
   const status=document.querySelector<HTMLElement>("#notificationStatus");
   if(!input||!status)return;
+  const ntfy = document.getElementById("ntfySettings");
+  if (ntfy) {
+    const platform = await chrome.runtime.getPlatformInfo().catch(() => null);
+    ntfy.hidden = !platform || platform.os === "android";
+  }
   const state=await send("sw:notification_status",undefined);
   input.checked=state.enabled;input.disabled=!state.supported;
   input.addEventListener("change",async()=>{

@@ -1,4 +1,8 @@
 {
+  "ntfy notifications": "ntfy 通知",
+  "Manage your ntfy channels and subscription UUIDs.": "管理 ntfy 频道和订阅 UUID。",
+  "Manage channels": "管理频道",
+  "Send ntfy notification": "发送 ntfy 通知",
   "Some searches may require signing in to this website.": "部分搜索功能可能需要先登录该网站账号。",
   "Language": "语言",
   "Follow browser language": "跟随浏览器语言",

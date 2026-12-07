@@ -1,6 +1,9 @@
+import { z } from "zod";
 import { apiFetch, getAccount } from "@/shared/account";
-import type { MessageMap, NtfyAgentChannel, NtfyAgentStatus } from "@/shared/messages";
+import type { MessageMap, NtfyAgentStatus } from "@/shared/messages";
 import { withHostedSession } from "./hostedSession";
+
+const ntfyChannelsSchema = z.object({ channels: z.array(z.object({ id: z.string(), name: z.string() })) });
 
 let channelCache: { accountId: string; expiresAt: number; result: Promise<NtfyAgentStatus> } | undefined;
 
@@ -12,16 +15,19 @@ export async function listNtfyChannels(): Promise<NtfyAgentStatus> {
   if (!await supported()) return { channels: [] };
   const account = await getAccount();
   const now = Date.now();
-  if (!account || !(Date.parse(account.accessTokenExpiresAt) > now)) return { channels: [] };
+  if (!account) return { channels: [] };
 
   const accountId = account.user.id;
   if (channelCache?.accountId === accountId && channelCache.expiresAt > now) return channelCache.result;
-  const result = apiFetch<{ channels: NtfyAgentChannel[] }>("/me/notifications/agent", {
-    bearer: account.accessToken,
+  const result = withHostedSession((session) => apiFetch<unknown>("/me/notifications/agent", {
+    bearer: session.accessToken,
     credentials: "omit",
     redirect: "error",
     signal: AbortSignal.timeout(1400),
-  }).then((response) => response.ok ? { accountId, channels: response.data.channels } : { channels: [] });
+  }), { accountId }).then((response) => {
+    const parsed = ntfyChannelsSchema.safeParse(response.ok ? response.data : null);
+    return parsed.success ? { accountId, channels: parsed.data.channels } : { channels: [] };
+  });
   channelCache = { accountId, expiresAt: now + 15_000, result };
   return result;
 }

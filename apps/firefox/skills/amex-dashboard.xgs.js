@@ -1,7 +1,7 @@
 // ==XGooseSkill==
 // @name         amex-dashboard
 // @namespace    amexd
-// @version      0.1.3
+// @version      0.1.4
 // @description  American Express dashboard automation. List/sort/search/claim Amex Offers across every card on the account, query enrolled offers by category, read benefit trackers and balances. API-driven (no DOM clicks).
 // @match        *://global.americanexpress.com/*
 // @detect       location.hostname === 'global.americanexpress.com'
@@ -209,7 +209,8 @@ function parseInt2(s) {
 
 /**
  * Port of AMaxOffer module 9726 (the reward parser). Extracts:
- *   - threshold:   spend trigger ("$50.00")
+ *   - threshold:   explicitly stated spend trigger ("$50.00")
+ *   - spendToMaxReward: spend needed to reach a stated percentage reward cap
  *   - reward:      cashback equivalent of the offer ("$10.00")
  *   - percentage:  back rate as percent string ("20%")
  *   - times:       max redemptions ("up to 5 times")
@@ -221,6 +222,7 @@ function parseShortDescription(text = '') {
   let reward = null;
   let percentage = null;
   let pointType = null;
+  let rateRewardCap = null;
 
   const mSpend = text.match(/Spend\s*\$(\d[\d,.]*)/i);
   if (mSpend) threshold = parseMoney(mSpend[1]);
@@ -236,7 +238,7 @@ function parseShortDescription(text = '') {
     pointType = 'HH';
     if (percentage == null) percentage = parseFloat(mHHPer[1]) * 0.004 * 100;
     const mHHCap = text.match(/up to\s*([\d,]+)\s*Points/i);
-    if (mHHCap) reward = parseInt2(mHHCap[1]) * 0.004;
+    if (mHHCap) reward = rateRewardCap = parseInt2(mHHCap[1]) * 0.004;
   } else {
     const mHHFlat = text.match(/Earn\s+([\d,]+)\s*Hilton Honors Bonus Points(?!\s*per)/i);
     if (mHHFlat) {
@@ -254,7 +256,7 @@ function parseShortDescription(text = '') {
       pointType = 'MR';
       if (percentage == null) percentage = parseFloat(mMRPer[1]) * 0.01 * 100;
       const mMRCap = text.match(/up to\s*(\d[\d,.]*)\s*(?:points|pts)/i);
-      if (mMRCap) reward = parseMoney(mMRCap[1]) * 0.01;
+      if (mMRCap) reward = rateRewardCap = parseMoney(mMRCap[1]) * 0.01;
     } else {
       const mMRFlat = text.match(/Earn\s+([\d,]+)\s*Membership Rewards(?:®)?\s*points(?!\s*per)/i);
       if (mMRFlat) {
@@ -264,11 +266,16 @@ function parseShortDescription(text = '') {
     }
   }
 
+  const percentageCap = mPct && (
+    text.match(/\bup to (?:a total of )?\$(\d[\d,]*(?:\.\d{1,2})?)\s*(?:in\s+(?:total\s+)?(?:statement credits?|cash\s*back|rewards?)|(?:cash\s*)?back)\b/i) ||
+    text.match(/(?:\bback|[,;(])\s*up to (?:a total of )?\$(\d[\d,]*(?:\.\d{1,2})?)(?=\s*(?:[,;)!.]|$))/i)
+  );
+  if (percentageCap) rateRewardCap = parseMoney(percentageCap[1]);
   if (reward == null) {
     const mEarn = text.match(/(?:earn|get)\s*\$(\d[\d,.]*)/i);
     if (mEarn) reward = parseMoney(mEarn[1]);
     else {
-      const mCap = text.match(/up to (?:a total of )?\$(\d[\d,.]*)/i);
+      const mCap = mPct ? percentageCap : text.match(/up to (?:a total of )?\$(\d[\d,.]*)/i);
       if (mCap) reward = parseMoney(mCap[1]);
     }
   }
@@ -278,18 +285,19 @@ function parseShortDescription(text = '') {
   const mTotal = text.match(/\(total of\s*\$(\d[\d,.]*)\)/i);
   const total = mTotal ? fmtCash(parseMoney(mTotal[1])) : null;
 
-  // Cross-derive missing values
+  // Keep the spend trigger distinct from the spend needed to reach a cap.
   const hasThreshold = threshold != null && !isNaN(threshold);
   const hasReward = reward != null && !isNaN(reward);
   const hasPercentage = percentage != null && !isNaN(percentage);
   if (hasThreshold && hasReward && !hasPercentage && threshold > 0)
     percentage = (reward / threshold) * 100;
   else if (hasThreshold && hasPercentage && !hasReward) reward = threshold * (percentage / 100);
-  else if (hasReward && hasPercentage && !hasThreshold && percentage !== 0)
-    threshold = reward / (percentage / 100);
+  const spendToMaxReward = hasPercentage && percentage > 0 && Number.isFinite(rateRewardCap)
+    ? fmtCash(rateRewardCap / (percentage / 100)) : null;
 
   return {
     threshold: threshold != null ? fmtCash(threshold) : null,
+    spendToMaxReward,
     reward: reward != null ? fmtCash(reward) : null,
     percentage: percentage != null ? Math.round(percentage * 10) / 10 + '%' : null,
     times,
@@ -325,6 +333,7 @@ function normalizeOffer(raw) {
     terms: raw?.terms?.details || raw?.terms || null,
     enrollmentMeta: raw?.enrollmentDetails?.enrollmentMeta || null,
     threshold: parsed.threshold,
+    spendToMaxReward: parsed.spendToMaxReward,
     reward: parsed.reward,
     percentage: parsed.percentage,
     pointType: parsed.pointType,

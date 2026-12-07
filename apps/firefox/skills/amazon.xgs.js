@@ -1,7 +1,7 @@
 // ==XGooseSkill==
 // @name         amazon
 // @namespace    amazon
-// @version      0.1.4
+// @version      0.1.5
 // @description  Search and sort Amazon products; read prices, ratings, reviews, reviewer profiles, account information and order history/details in the current shopping session.
 // @match        https://www.amazon.com/*
 // @match        https://amazon.com/*
@@ -355,16 +355,26 @@ function orderItems(root){
   const found=links.length?links:[...root.querySelectorAll('a[href*="/dp/"]')].filter(x=>x.textContent.trim());
   const seen=new Set();return found.flatMap(link=>{const id=link.getAttribute('href').match(/\/dp\/([A-Z0-9]{10})/)?.[1];if(seen.has(id))return [];seen.add(id);return [{asin:id,title:link.textContent.trim(),url:`${location.origin}/dp/${id}`}];});
 }
+const emptyOrderMessage=/^(?:you (?:have|placed) no orders|there are no orders|no orders (?:found|were found|to show)|you (?:have not|haven['’]t) placed any orders|we (?:couldn['’]t|could not) find any orders|0 orders placed in)\b/i;
+function hasEmptyOrders(doc){
+  return Array.from(doc.querySelectorAll('p,h1,h2,h3,span,[role="status"],.a-alert-content'))
+    .some(node=>emptyOrderMessage.test(node.textContent.trim()));
+}
+const orderHistoryPath=path=>/^\/(?:your-orders\/(?:orders|search)|gp\/css\/order-history)(?:\/|$)/.test(path);
 function orders(doc,a){
   const list=[...doc.querySelectorAll('.order-card')].map(card=>{
-    const header=card.querySelector('.order-header');
+    const header=card.querySelector('.order-header')||card;
     const fields=[...header.querySelectorAll('.order-header__header-list-item')];
     const value=label=>{const field=fields.find(x=>txt(x,'.a-text-caps').toLowerCase()===label);return field?txt(field,'.aok-break-word'):null;};
     const id=txt(card,'.yohtmlc-order-id [dir="ltr"]');
     return {orderId:id,date:value('order placed'),total:value('total'),url:href(card,'a[href*="order-details"]'),invoiceUrl:href(card,'a[href*="/summary/print.html"]'),
       shipments:[...card.querySelectorAll('.delivery-box')].map(s=>({status:txt(s,'.yohtmlc-shipment-status-primaryText'),message:txt(s,'.yohtmlc-shipment-status-secondaryText'),items:orderItems(s)}))};
   });
-  return sliceRows(list,a,href(doc,'.a-pagination .a-last a'),{filters:[...doc.querySelectorAll('#time-filter option')].map(x=>({value:x.getAttribute('value'),label:x.textContent.trim()}))});
+  const filters=[...doc.querySelectorAll('#time-filter option, select[name="timeFilter"] option')].map(option=>({value:option.getAttribute('value'),label:option.textContent.trim()}));
+  if(!list.length&&!hasEmptyOrders(doc)){
+    throw fault('order_history_unavailable','Amazon did not return a readable order list or an explicit empty-order message. Open Your Orders in this tab, select the period, and read the rendered order page.');
+  }
+  return sliceRows(list,a,href(doc,'.a-pagination .a-last a'),{filters});
 }
 const reviewArgs={asin,sort:z.enum(['helpful','recent']).default('helpful'),star:z.enum(['all_stars','five_star','four_star','three_star','two_star','one_star','positive','critical']).default('all_stars'),verifiedOnly:z.boolean().default(false),keyword:z.string().optional(),mediaOnly:z.boolean().default(false),pageNumber:z.number().int().positive().default(1),nextPageToken:z.string().optional(),...rows,textOffset:offset,maxChars:z.number().int().positive().optional()};
 const skill={
@@ -402,7 +412,17 @@ const skill={
     return {name:txt(doc,'#nav-link-accountList-nav-line-1').replace(/^Hello,\s*/,''),links:[...doc.querySelectorAll('a[href]')].filter(x=>x.textContent.trim()&&!x.closest('#navFooter,#navbar')&&/Your Content|Your Orders|Your Lists|Your Addresses|Prime|Your Payments|Transactions|subscriptions/i.test(x.textContent)).map(x=>({label:x.textContent.replace(/\s+/g,' ').trim(),url:new URL(x.getAttribute('href'),location.origin).href}))};
   }),
   getOrders:siteFn('Read current-account order history by time filter and zero-based page, or search order item text. Returns order IDs, dates, totals, items, shipment/refund statuses, invoice/detail links and nextUrl.',z.object({filter:z.string().default('months-3').describe('Native time filter: last30, months-3 or year-2026.'),page:z.number().int().nonnegative().default(0),q:z.string().optional(),...rows}),async a=>{
-    const path=a.q?params('/your-orders/search',{search:a.q,page:a.page}):params('/your-orders/orders',{timeFilter:a.filter,page:a.page});return orders(await page(path,a,true),a);
+    const current=new URL(location.href);
+    const currentFilter=current.searchParams.get('timeFilter')||document.querySelector('#time-filter, select[name="timeFilter"]')?.value||'months-3';
+    if(orderHistoryPath(current.pathname)
+      && (current.searchParams.get('page')||'0')===String(a.page)
+      && (current.searchParams.get('search')||'')===(a.q||'')
+      && (a.q||currentFilter===a.filter)
+      && (document.querySelector('.order-card')||hasEmptyOrders(document))){
+      return orders(checkPage(document),a);
+    }
+    const path=a.q?params('/your-orders/search',{search:a.q,page:a.page}):params('/your-orders/orders',{timeFilter:a.filter,page:a.page});
+    return orders(await page(path,a,true),a);
   },[{args:{filter:'months-3',page:0}},{args:{q:'charger'}}]),
   getOrder:siteFn('Read an order-detail URL returned by getOrders. Returns the order summary, items, shipping/payment labels and shipment status as text with character continuation.',z.object({url:z.string().url(),...readOptions}),async a=>{
     const path=pathOf(a.url);const doc=await page(path,a,true),root=doc.querySelector('#orderDetails');
@@ -412,7 +432,7 @@ const skill={
   readImages:siteFn('Attach product or review image pixels through the host image channel. Pass image URLs returned by product/review reads.',z.object({urls:z.array(z.string().url()).min(1).max(3)}),a=>({imageContext:{requested:true,delivery:'urls_only_until_host_attaches',totalImages:a.urls.length,images:a.urls.map(url=>({url,supported:true})),nextOffset:null}})),
   getCurrentPage:siteFn('Read the currently rendered Amazon search, product, review, profile, account or order page. Useful for client-rendered account details and loaded profile reviews.',z.object({...rows,...readOptions}),async a=>{
     checkPage(document);const path=location.pathname;
-    if(document.querySelector('.order-card'))return orders(document,a);
+    if(orderHistoryPath(path)||document.querySelector('.order-card'))return orders(document,a);
     if(document.querySelector('#orderDetails'))return result([source({kind:'order',title:'Order details',url:location.href,text:contentText(document.querySelector('#orderDetails')),access:'session'},a)]);
     if(document.querySelector('[data-component-type="s-search-result"]'))return sliceRows([...document.querySelectorAll('[data-component-type="s-search-result"]')].filter(x=>x.getAttribute('data-asin')).map(productCard),a,href(document,'a.s-pagination-next'),{sort:new URL(location.href).searchParams.get('s')||sortValues.featured});
     if(document.querySelector('#productTitle'))return skill.getProduct.handler({asin:path.match(/\/dp\/([A-Z0-9]{10})/)[1],offset:a.offset,maxChars:a.maxChars});
@@ -422,4 +442,4 @@ const skill={
   }),
   getRateLimit:siteFn('Read Amazon request budgets and cooldown.',empty,()=>client.status()),
 };
-export default defineSkill(skill,{instructions:'Search each requested keyword with searchProducts. Choose Amazon native sort, read product details and relevant review text, and compare price, rating count, specifications and author/date-linked reviews. Returned search positions follow the native page, including sponsored rows. Consume nextOffset before nextUrl or page/token. getProfile reads reviewer profiles; getAccount returns the current account profile link and service links. getOrders/getOrder read the signed-in account order history and details. getCurrentPage reads rendered page content and loaded profile reviews. readImages attaches product/review images on request. Preserve full text; use character offsets to continue explicitly shortened bodies.'});
+export default defineSkill(skill,{instructions:'Search each requested keyword with searchProducts. Choose Amazon native sort, read product details and relevant review text, and compare price, rating count, specifications and author/date-linked reviews. Returned search positions follow the native page, including sponsored rows. Consume nextOffset before nextUrl or page/token. getProfile reads reviewer profiles; getAccount returns the current account profile link and service links. getOrders/getOrder read the signed-in account order history and details. If order_history_unavailable is returned, open Your Orders, select the requested period, and use getCurrentPage once the list has rendered. getCurrentPage reads rendered page content and loaded profile reviews. readImages attaches product/review images on request. Preserve full text; use character offsets to continue explicitly shortened bodies.'});

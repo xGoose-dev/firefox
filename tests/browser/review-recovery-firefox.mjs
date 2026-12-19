@@ -19,6 +19,7 @@ export async function reviewRecovery(driver,{extensionHandle,base}) {
   bg.fetch=async(input,init)=>{
    const req=new bg.Request(input,init),url=new URL(req.url),f=bg.reviewRecovery;
    if(url.hostname==='firefox-recovery.fixture.test'){
+    if(f.captureNext){f.captureNext=false;f.lastMessages=(await req.json()).messages;}
     const index=++f.requests,frame=(delta,finish=null)=>'data: '+JSON.stringify({choices:[{index:0,delta,finish_reason:finish}]})+'\\n\\n';
     const reply=()=>new bg.Response(frame({content:'FIREFOX_RECOVERED_'+index})+frame({},'stop')+'data: [DONE]\\n\\n',{headers:{'content-type':'text/event-stream'}});
     if(!f.hold)return reply();
@@ -87,8 +88,24 @@ export async function reviewRecovery(driver,{extensionHandle,base}) {
    await send(action+' D');await answer(before+3);await idle();assert.equal(await count(),before+3,'cancelled queued prompt was replayed');
    await background('bg.reviewRecovery.pending=[];return true;');
   }
+  // Trigger both actions in the same event loop turn, before peer cleanup finishes.
+  const beforeNew = await background('bg.reviewRecovery.captureNext=true;return bg.reviewRecovery.requests;');
+  await use();
+  await driver.executeScript(`
+   const panel = document.querySelector("#xgoose-root").shadowRoot;
+   panel.querySelector(".btn-new").click();
+   panel.querySelector(".in-text").value = "First prompt in the new conversation";
+   panel.querySelector(".btn-send").click();
+  `);
+  await answer(beforeNew + 1);
+  await idle();
+  const messages = await background('return bg.reviewRecovery.lastMessages;');
+  assert.match(JSON.stringify(messages), /First prompt in the new conversation/);
+  assert.doesNotMatch(JSON.stringify(messages), /FIREFOX_RECOVERED_/);
+  assert.equal(messages.filter(message => message.role === "user").length, 1);
+  assert.equal(await count(), beforeNew + 1);
   await use();await writeFile('artifacts/firefox-e2e/review-recovery.png',await driver.takeScreenshot(),'base64');
-  const result={peerTimeout:true,initialSaveTimeout:true,cleanupTimeout:true,queuedFollowup:true,secondPage:true,stopDiscardsQueue:true,newDiscardsQueue:true,providerRequests:await count(),modelRequestsReplayed:0,syntheticOnly:true};
+  const result={peerTimeout:true,initialSaveTimeout:true,cleanupTimeout:true,queuedFollowup:true,secondPage:true,stopDiscardsQueue:true,newDiscardsQueue:true,immediateNewSend:true,providerRequests:await count(),modelRequestsReplayed:0,syntheticOnly:true};
   await writeFile('artifacts/firefox-e2e/review-recovery.json',JSON.stringify(result,null,2));console.log('Firefox review recovery',JSON.stringify(result));return result;
  } catch(error) {
   await driver.switchTo().window(handles[0]);

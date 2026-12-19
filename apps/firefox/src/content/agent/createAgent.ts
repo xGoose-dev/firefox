@@ -34,6 +34,8 @@ import {
 } from "@/content/hostPorts";
 import { send } from "@/shared/messages";
 import { buildLegacyTools } from "./tools";
+import { scheduledTasksEnabled, type ScheduledNtfyDestination, type ScheduledNotificationDecision } from "@/shared/scheduledTasks";
+import { createScheduledNotificationDecisionTool, createScheduledTaskTools, scheduledTaskInstructions } from "./scheduledTaskTool";
 
 export type { AgentBundle };
 
@@ -51,6 +53,14 @@ function getFetchImpl(): ReturnType<typeof createChromeProviderFetch> {
 export async function createAgent(opts: {
   settings: Settings;
   reminder?: string | null;
+  scheduledRunId?: string;
+  scheduledNtfyDestinations?: ScheduledNtfyDestination[];
+  deferBrowserNotification?: (input: { title: string; message: string }) => void;
+  isScheduledNotificationSkipped?: () => boolean;
+  onScheduledNotification?: (decision: ScheduledNotificationDecision) => void;
+  conversationId?: string;
+  allowScheduledTaskCreation?: boolean;
+  scheduledTaskUserText?: string;
   scriptsEnabled: boolean;
   notificationRunId?:string;
   notificationTabId?:number;
@@ -59,19 +69,31 @@ export async function createAgent(opts: {
   onProviderResponse?: (event: {type:"model-response";requestId:string|null;status:number;firstResponseMs:number;contextTextBytes?:number;contextLimitBytes?:number;contextWindowTokens?:number;contextTargetTokens?:number;contextTargetBytes?:number}) => Promise<unknown>;
 }): Promise<AgentBundle> {
   const coreSettings = await projectToCoreSettings(opts.settings);
-  const searchAccountId=coreSettings.hostedAccountId ?? (await send("sw:account_get",undefined).catch(()=>null))?.user.id;
+  const searchAccountId = coreSettings.hostedAccountId ?? (await send("sw:account_get", undefined).catch(() => null))?.user.id;
   const [notifications, ntfy] = await Promise.all([
     send("sw:notification_status", undefined).catch(() => ({ enabled: false })),
     searchAccountId ? withDeadline(send("sw:ntfy_channels", undefined), 1500, "ntfy channel lookup timed out").catch(() => undefined) : undefined,
   ]);
+  const availableNtfy = ntfy && opts.scheduledRunId ? {
+    ...ntfy,
+    channels: ntfy.channels.filter(channel => opts.scheduledNtfyDestinations?.some(saved =>
+      saved.accountId === ntfy.accountId && saved.channelId === channel.id)),
+  } : ntfy;
+  const canSchedule = opts.allowScheduledTaskCreation && !isAgentPage() && await scheduledTasksEnabled();
   const tools = [
     ...buildCoreTools({ memory: chromeMemoryPort, origin: chromeOriginPort }),
     ...(isAgentPage() ? [] : buildLegacyTools().filter(tool => opts.scriptsEnabled || tool.name !== "js_exec")),
     ...(opts.peerTools ?? []),
     createSearchTool(searchAccountId),
-    ...(ntfy ? createNtfyTool(ntfy) : []),
-    ...(notifications.enabled?[createNotificationTool(opts.notificationRunId??crypto.randomUUID(),opts.notificationTabId)]:[]),
+    ...(availableNtfy ? createNtfyTool(availableNtfy, {
+      isSkipped: opts.isScheduledNotificationSkipped, scheduledRunId: opts.scheduledRunId,
+    }) : []),
+    ...(notifications?.enabled ? [createNotificationTool(opts.notificationRunId ?? crypto.randomUUID(), opts.notificationTabId, opts.deferBrowserNotification)] : []),
+    ...(canSchedule ? createScheduledTaskTools(opts.conversationId, opts.scheduledTaskUserText) : []),
   ];
+  if (opts.onScheduledNotification) {
+    tools.push(createScheduledNotificationDecisionTool(opts.onScheduledNotification));
+  }
   const fetchProvider=opts.settings.provider==="xgoose-hosted"?createChromeProviderFetch({hostedAccountId:coreSettings.hostedAccountId}):getFetchImpl();
   return coreCreateAgent({
     settings: coreSettings,
@@ -87,7 +109,9 @@ export async function createAgent(opts: {
       return opts.settings.provider === "xgoose-hosted" ? normalizeHostedError(response) : response;
     },
     tools,
-    reminder: opts.reminder,
+    // The scheduler already supplies a wall-clock deadline for each run.
+    maxSteps: opts.scheduledRunId ? Number.POSITIVE_INFINITY : undefined,
+    reminder: canSchedule ? [opts.reminder, scheduledTaskInstructions].filter(Boolean).join("\n\n") : opts.reminder,
     capabilities: {dynamicJavaScript: opts.scriptsEnabled, customSkills: true, agentPage: isAgentPage()},
     shouldYield: opts.shouldYield,
   });

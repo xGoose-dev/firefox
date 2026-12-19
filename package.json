@@ -1,6 +1,6 @@
 {
   "name": "xgoose-firefox",
-  "version": "0.5.24",
+  "version": "0.5.25",
   "private": true,
   "description": "xGoose for Firefox: in-page AI research and website skill manager.",
   "workspaces": [
@@ -12,6 +12,7 @@
     "typecheck": "tsc -p apps/firefox/tsconfig.json --noEmit",
     "test": "tsx --test tests/*.test.ts",
     "check": "npm run typecheck && npm test && npm run build",
+    "test:scheduled-tasks": "node tests/browser/scheduled-tasks.mjs",
     "e2e": "node tests/browser/firefox.mjs",
     "lint:amo": "addons-linter apps/firefox/dist --output json",
     "package": "python3 scripts/package-firefox.py",

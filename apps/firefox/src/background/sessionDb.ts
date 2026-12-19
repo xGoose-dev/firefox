@@ -1,3 +1,4 @@
+import type { MessageMap } from "@/shared/messages";
 import type { StoredConversation } from "@/shared/types";
 import {emptyPeerState, type PeerState} from "../../../../packages/core/src/peerAgents";
 
@@ -84,19 +85,32 @@ function migrate(): Promise<void> {
     await chrome.storage.local.remove(["xgoose.conversations", "xgoose.lastConvo", "xgoose.resume"]);
   })().catch(error => { migration = undefined; throw error; });
 }
-export async function sessionCommand(command: { op: "list" | "get" | "save" | "delete" | "event" | "events"; id?: string; value?: any }): Promise<any> {
+export async function sessionCommand(command: MessageMap["sw:session"]["request"]): Promise<any> {
   await migrate();
+  if (command.op === "is_deleted") return transaction<boolean>(["meta"], "readonly", (tx, done) => {
+    const request = tx.objectStore("meta").get(`deleted-session:${command.id}`);
+    request.onsuccess = () => done(request.result === true);
+  });
   if(command.op === "events") return sessionEvents(command.id!);
   if (command.op === "event") return transaction(["events"], "readwrite", tx => { tx.objectStore("events").put(command.value); });
-  return transaction(["sessions"], command.op === "list" || command.op === "get" ? "readonly" : "readwrite", (tx, done) => {
+  const reading = command.op === "list" || command.op === "get";
+  return transaction(reading ? ["sessions"] : ["sessions", "meta"], reading ? "readonly" : "readwrite", (tx, done) => {
     const store = tx.objectStore("sessions");
     if (command.op === "list") { const req = store.getAll(); req.onsuccess = () => done(req.result.sort((a, b) => b.updatedAt - a.updatedAt)); }
     if (command.op === "get") { const req = store.get(command.id!); req.onsuccess = () => done(req.result ?? null); }
-    if (command.op === "delete") store.delete(command.id!);
+    if (command.op === "delete") {
+      store.delete(command.id!);
+      // Other tabs may still have this conversation in memory or a pending checkpoint.
+      tx.objectStore("meta").put(true, `deleted-session:${command.id}`);
+    }
     if (command.op === "save") {
       const value = command.value as StoredConversation;
-      const req = store.get(value.id);
-      req.onsuccess = () => store.put({ ...value, createdAt: req.result?.createdAt ?? value.createdAt });
+      const deleted = tx.objectStore("meta").get(`deleted-session:${value.id}`);
+      deleted.onsuccess = () => {
+        if (deleted.result) return;
+        const req = store.get(value.id);
+        req.onsuccess = () => store.put({ ...value, createdAt: req.result?.createdAt ?? value.createdAt });
+      };
     }
   });
 }

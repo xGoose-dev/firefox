@@ -32,6 +32,7 @@
             ><span>Personalization</span></a
           >
           <a class="nav-link" href="#section-appearance"><span>Appearance</span></a>
+          <a class="nav-link" href="#section-scheduled-tasks"><span>Scheduled tasks</span></a>
           <a class="nav-link" href="#section-advanced"
             ><span>Advanced</span></a
           >
@@ -239,7 +240,6 @@
               <div class="preference-row"><div class="preference-copy"><label for="launcherVisibility">Floating button</label><p class="hint">Choose where the launcher appears. An open chat stays visible.</p></div><select id="launcherVisibility"><option value="always">Show on every page</option><option value="skill-sites">Only on sites with a matching skill</option><option value="never">Always hide (open from the extension button)</option></select></div>
               <div class="preference-row"><div class="preference-copy"><span class="preference-label">Panel layout</span><p class="hint">Move the floating button and resize the panel on any page.</p><details class="layout-details"><summary>Current position and size</summary><div id="layoutInfo" class="hint"></div></details></div><button id="resetLayoutBtn" class="btn secondary compact" type="button">Reset position &amp; size</button></div>
               <label class="preference-row analytics-choice" for="notificationsEnabled"><span class="preference-copy"><span class="preference-label">Agent notifications</span><span class="hint">Off by default. Allow agent alerts and completion notifications for inactive pages. This setting applies only to this browser.</span><span id="notificationStatus" class="hint" role="status">Saved automatically.</span></span><input id="notificationsEnabled" type="checkbox"></label>
-              <div class="preference-row" id="ntfySettings" hidden><div class="preference-copy"><span class="preference-label">ntfy notifications</span><span class="hint">Manage your ntfy channels and subscription UUIDs.</span></div><a class="btn secondary compact" href="https://xgoose.org/account/#notifications" target="_blank" rel="noreferrer">Manage channels</a></div>
               <label class="preference-row analytics-choice" for="analyticsEnabled"><span class="preference-copy"><span class="preference-label">Share usage analytics</span><span class="hint">Share setup steps, action outcomes and timing to improve xgoose. Signed-in events can be linked to your account. No messages, keys or full page URLs. Turn off anytime.</span><span id="analyticsPermissionStatus" class="hint" role="status" aria-live="polite"></span></span><input id="analyticsEnabled" type="checkbox"></label>
               <div class="analytics-permission-action"><button id="allowAnalytics" class="btn secondary compact" type="button" hidden>Allow usage analytics in Firefox</button></div>
             </div>
@@ -248,6 +248,104 @@
           <section id="section-appearance" inert data-settings-loading aria-labelledby="appearance-heading">
             <div class="section-head"><h2 id="appearance-heading">Appearance</h2></div>
             <div id="appearance" aria-label="Appearance"></div>
+          </section>
+
+          <section id="section-scheduled-tasks" aria-labelledby="scheduled-tasks-heading">
+            <div class="section-head">
+              <h2 id="scheduled-tasks-heading">Scheduled tasks</h2>
+            </div>
+            <label class="preference-row analytics-choice" for="scheduledTasksEnabled">
+              <span class="preference-copy"><span class="preference-label">Enable scheduled tasks</span><span id="scheduledTasksFlagStatus" class="hint" role="status"></span></span>
+              <input id="scheduledTasksEnabled" type="checkbox" disabled>
+            </label>
+            <div id="scheduledTaskControls" hidden>
+              <p class="hint">Tasks read a website in your browser session. Keep the browser open to run them on schedule.</p>
+              <div class="scheduled-task-actions">
+                <button id="addScheduledTask" class="btn secondary compact" type="button">Add task</button>
+                <button id="scheduledTaskAlerts" class="btn secondary compact" type="button" hidden>Allow task alerts</button>
+              </div>
+              <p id="scheduledTasksStatus" class="hint" role="status"></p>
+              <form id="scheduledTaskForm" class="scheduled-task-form" hidden>
+                <div class="field"><label class="field-label" for="scheduledTaskTitle">Task name</label><input id="scheduledTaskTitle" name="taskTitle" type="text" maxlength="100" required></div>
+                <div class="field"><label class="field-label" for="scheduledTaskUrl">Website URL</label><input id="scheduledTaskUrl" name="url" type="url" placeholder="https://example.com/" maxlength="2048" required></div>
+                <div class="field">
+                  <label class="field-label" for="scheduledTaskType">Task type</label>
+                  <select id="scheduledTaskType" name="taskType"><option value="prompt">Agent prompt</option><option value="javascript">JavaScript condition</option></select>
+                </div>
+                <fieldset id="scheduledTaskCondition" class="scheduled-task-form" hidden disabled>
+                  <legend>JavaScript condition</legend>
+                  <div class="field"><label class="field-label" for="scheduledTaskSelector">CSS selector</label><input id="scheduledTaskSelector" name="selector" type="text" placeholder=".availability" maxlength="400"></div>
+                  <div class="field"><label class="field-label" for="scheduledTaskExpression">JavaScript condition</label><textarea id="scheduledTaskExpression" name="expression" rows="4" placeholder='return document.querySelector("[data-available]") !== null;' required></textarea></div>
+                  <div class="field">
+                    <label class="field-label" for="scheduledTaskAction">When the condition matches</label>
+                    <select id="scheduledTaskAction" name="action"><option value="notify">Send to ntfy directly</option><option value="agent">Continue in the chat</option></select>
+                  </div>
+                </fieldset>
+                <div class="field"><label class="field-label" for="scheduledTaskPrompt">What should the agent do?</label><textarea id="scheduledTaskPrompt" name="prompt" rows="4" maxlength="8000" required></textarea></div>
+                <div class="scheduled-task-actions">
+                  <div class="field"><label class="field-label" for="scheduledTaskCron">Cron expression</label><input id="scheduledTaskCron" name="cron" type="text" class="mono" placeholder="0 9 * * MON-FRI" aria-describedby="scheduledTaskCronHint" maxlength="120" required></div>
+                  <div class="field"><label class="field-label" for="scheduledTaskTimezone">Time zone</label><input id="scheduledTaskTimezone" name="timezone" type="text" placeholder="America/Chicago" maxlength="100" required></div>
+                </div>
+                <p class="hint" id="scheduledTaskCronHint">Five fields: minute, hour, day of month, month, day of week.</p>
+                <div class="field">
+                  <label class="field-label" for="scheduledTaskMissedRun">When the browser is closed at run time</label>
+                  <select id="scheduledTaskMissedRun" name="missedRunPolicy">
+                    <option value="run_on_reopen">Run once when the browser reopens</option>
+                    <option value="skip">Skip missed runs</option>
+                  </select>
+                </div>
+                <label class="scheduled-task-enabled"><input name="keepTabOpen" type="checkbox" aria-describedby="keepTaskTabHint"><span>Prepare task tab on enable</span></label>
+                <p class="hint" id="keepTaskTabHint">Open the target page in the background if needed and keep the browser from discarding it.</p>
+                <label class="scheduled-task-enabled"><input id="scheduledTaskNtfyEnabled" type="checkbox" checked><span>Send ntfy notifications</span></label>
+                <div class="field" id="scheduledTaskNtfyField">
+                  <label class="field-label" for="scheduledTaskNtfyChannel">ntfy channel</label>
+                  <select id="scheduledTaskNtfyChannel" name="ntfyChannels" multiple size="4" aria-describedby="scheduledTaskNtfyHint" data-no-i18n></select>
+                  <p class="hint" id="scheduledTaskNtfyHint">Leave blank to use your first ntfy channel. If ntfy is enabled and you have no channels, xgoose creates a Scheduled tasks channel.</p>
+                </div>
+                <label class="scheduled-task-enabled"><input name="notifyOnCompletion" type="checkbox" checked><span>Send browser completion notifications</span></label>
+                <div class="field" id="scheduledTaskNotifyWhenField">
+                  <label class="field-label" for="scheduledTaskNotifyWhen">Notify only when</label>
+                  <textarea id="scheduledTaskNotifyWhen" name="notifyWhen" rows="2" maxlength="1000" aria-describedby="scheduledTaskNotifyWhenHint"></textarea>
+                  <p class="hint" id="scheduledTaskNotifyWhenHint">Optional. Describe what the Agent should verify before sending a notification.</p>
+                </div>
+                <label class="scheduled-task-enabled"><input name="enabled" type="checkbox" checked><span>Run on schedule</span></label>
+                <div class="scheduled-task-actions">
+                  <button id="cancelScheduledTask" class="btn secondary" type="button">Cancel</button>
+                  <button class="btn primary" type="submit">Save task</button>
+                </div>
+              </form>
+              <div id="scheduledTasksList" class="scheduled-task-list"></div>
+              <details class="scheduled-task-audit">
+                <summary>Task audit log</summary>
+                <ol id="scheduledTasksAudit"></ol>
+              </details>
+            </div>
+            <section id="ntfySettings" class="ntfy-settings" aria-labelledby="ntfyHeading" hidden>
+              <h3 id="ntfyHeading">ntfy notifications</h3>
+              <label class="preference-row analytics-choice" for="ntfyEnabled">
+                <span class="preference-copy">
+                  <span id="ntfyEnabledLabel" class="preference-label">Enable ntfy notifications</span>
+                  <span id="ntfyEnabledHint" class="hint">Use your xgoose account’s ntfy channels for scheduled tasks and Agent alerts.</span>
+                </span>
+                <input id="ntfyEnabled" type="checkbox" aria-labelledby="ntfyEnabledLabel" aria-describedby="ntfyEnabledHint" disabled>
+              </label>
+              <a id="ntfySignIn" class="btn secondary compact" href="#section-account" hidden>Sign in to set up ntfy</a>
+              <button id="ntfyRetry" class="btn secondary compact" type="button" hidden>Retry</button>
+              <div id="ntfyChannelSettings" hidden>
+                <form id="ntfyChannelForm" class="scheduled-task-form">
+                  <div class="field">
+                    <label id="ntfyChannelLabel" class="field-label" for="ntfyChannelName">New channel name</label>
+                    <input id="ntfyChannelName" type="text" maxlength="64" required>
+                  </div>
+                  <div class="scheduled-task-actions">
+                    <button id="ntfySaveChannel" class="btn secondary compact" type="submit">Create channel</button>
+                    <button id="ntfyCancelRename" class="btn secondary compact" type="button" hidden>Cancel</button>
+                  </div>
+                </form>
+                <div id="ntfyChannelList" class="scheduled-task-list"></div>
+              </div>
+              <p id="ntfyStatus" class="hint" role="status"></p>
+            </section>
           </section>
 
           <section id="section-advanced" inert data-settings-loading aria-labelledby="advanced-heading">

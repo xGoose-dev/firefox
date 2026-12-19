@@ -1,3 +1,7 @@
+import { executeScheduledTask, scheduledAgentPrompt } from "./scheduledRun";
+import { finalAnswerText, transcriptText } from "./answerText";
+import { renderScheduledTaskActions } from "./scheduledTaskActions";
+import { matchesTaskPage, scheduledTasksEnabled, type ScheduledNotificationDecision, type ScheduledResult, type ScheduledRun } from "@/shared/scheduledTasks";
 import {installAppearanceFont} from "@xgoose/ui";
 import {bindDocumentAppearance} from "@/shared/appearance";
 import {createAppearanceUsage,normalizeState} from "@xgoose/ui";
@@ -116,7 +120,12 @@ async function bootstrap(): Promise<void> {
   if(isAgentPage())await bindDocumentAppearance("peer");
   await initializeLocale();
   installAppearanceFont(chrome.runtime.getURL("fonts/notebook.ttf"));
-  const panel = createPanel({imageUploads:true});
+  let currentConvoId: string | null = null;
+  const panel = createPanel({
+    imageUploads: true,
+    renderToolOutput: (name, output) => name === "list_scheduled_tasks" && Array.isArray(output)
+      ? renderScheduledTaskActions(output, currentConvoId ?? undefined) : undefined,
+  });
   localizeRoot(document.querySelector("#xgoose-root")!.shadowRoot!);
   const permissionGuide=mountUserScriptsGuide(()=>{resetBridgeReadiness();resetInjectedSkills();void refreshSkills();});
   const origin = getCurrentOrigin();
@@ -271,40 +280,70 @@ async function bootstrap(): Promise<void> {
   };
   let conversationMessages: any[] = [];
   let toolCards = new Map<string, ReturnType<Panel["addToolCard"]>>();
-  let currentConvoId: string | null = null;
+  let conversationEpoch = 0;
+  const scheduledDocumentId = crypto.randomUUID();
+  let pendingScheduledTurn: { id: string; controller: AbortController } | undefined;
   let currentConvoTitle = "";
   let abortController: AbortController | null = null;
   let running = false;
   let runSettled: Promise<void> = Promise.resolve();
   let resolveRunSettled: (() => void) | undefined;
-  async function stopBeforeConversationSwitch() {
+  // A user can submit again while a previous turn is stopping or history is loading.
+  // Keep those prompts queued until the last requested conversation is ready.
+  let switchingChat: Promise<void> | undefined;
+  function switchChat(apply: () => void | Promise<void>) {
+    conversationEpoch++;
+    pendingScheduledTurn?.controller.abort(new Error("The chat changed before the scheduled task finished."));
     queuedMessages.length = 0;
     panel.setQueuedMessages([]);
     panel.setSending(false);
     panel.setLoadingStatus(null);
-    if (running) { abortController?.abort(new Error("user_abort")); await runSettled; }
+    if (running) abortController?.abort(new Error("user_abort"));
+    const next: Promise<void> = Promise.all([switchingChat, runSettled]).then(async () => {
+      await peers.reset();
+      await apply();
+    }).catch(error => {
+      if (switchingChat !== next) return;
+      // Never send a prompt meant for a different conversation to the old one.
+      queuedMessages.length = 0;
+      panel.setQueuedMessages([]);
+      panel.addErrorMessage(`Error: ${describeTurnError(error)}`);
+    }).finally(() => {
+      if (switchingChat !== next) return;
+      switchingChat = undefined;
+      if (queuedMessages.length) void processQueue();
+      peers.kick();
+    });
+    switchingChat = next;
+    return next;
   }
   // Claude-Code-style prompt queue. Anything the user types while a turn is
   // in flight is parked here and drained automatically once the current
   // turn finishes. `agentLoopActive` covers the gap *between* turns in the
   // drain loop so concurrent submissions don't kick off a second loop.
-  type PendingPrompt={text:string;images:ImageAttachment[]};
+  type PendingPrompt={text:string;images:ImageAttachment[];fromUser:boolean};
   const queuedMessages: PendingPrompt[] = [];
   const queueLabel=(item:PendingPrompt)=>item.text+(item.images.length?` [${item.images.length} image(s)]`:"");
   let agentLoopActive = false;
+  type ScheduledChatTurn = ScheduledRun & { signal: AbortSignal; notificationDecision?: ScheduledNotificationDecision; browserNotification?: ScheduledResult["browserNotification"] };
+  let waitingSchedule: { run: ScheduledChatTurn; finish: (result: ScheduledResult) => void } | undefined;
   let peerSessionId = newConversationId();
   let peerModel: PeerModel | undefined;
   const peers = new PagePeers({
     sessionId: () => currentConvoId ?? peerSessionId,
     model: () => {const s = {...getSettings(), ...peerModel}; return {provider:s.provider, model:s.model, thinking:s.thinking};},
-    busy: () => running || agentLoopActive,
+    busy: () => running || agentLoopActive || !!switchingChat,
+    deferTasks: () => !!waitingSchedule,
     lock: () => {agentLoopActive = true;},
     unlock: () => {agentLoopActive = false; if (queuedMessages.length) void processQueue();},
     status: text => panel.setStatus(text),
     receive: async (message, agent) => {
       if (!currentConvoId) {peerSessionId = agent.sessionId; peerModel = agent.model;}
       const label = message.kind === "task" ? "Task from peer" : message.kind === "result" ? `Peer result (${message.outcome})` : "Message from peer";
-      await runAgentTurn(`${label} ${message.from}${message.taskId ? ` [task ${message.taskId}]` : ""}:\n${message.text}`, {hidden:true, peerMessage:message});
+      const waiting = waitingSchedule;
+      const result = await runAgentTurn(`${label} ${message.from}${message.taskId ? ` [task ${message.taskId}]` : ""}:\n${message.text}`,
+        { hidden: true, peerMessage: message, scheduled: waiting?.run });
+      if (waiting && result && result.status !== "waiting") waiting.finish(result);
     },
   });
   // Per-conversation rolling token / cost / cache metrics. Webagent-style:
@@ -464,6 +503,7 @@ async function bootstrap(): Promise<void> {
   // Same handler under `pagehide` for iOS Safari, where `beforeunload`
   // sometimes doesn't fire on link clicks / BFCache transitions.
   window.addEventListener("pagehide", () => {
+    pendingScheduledTurn?.controller.abort(new Error("The task page was closed."));
     snapshotInFlightToMessages();
     persistCurrentConvo();
   });
@@ -485,11 +525,9 @@ async function bootstrap(): Promise<void> {
     if(document.visibilityState==="hidden")saveCheckpoint();
   });
 
-  panel.onNew(async () => {
-    await stopBeforeConversationSwitch();
-    await peers.reset(); peerSessionId = newConversationId(); peerModel = undefined;
-    snapshotInFlightToMessages();
-    persistCurrentConvo();
+  function clearConversationState(keepAttachments = false) {
+    peerSessionId = newConversationId();
+    peerModel = undefined;
     currentConvoId = null;
     currentConvoTitle = "";
     conversationMessages = [];
@@ -498,12 +536,21 @@ async function bootstrap(): Promise<void> {
     clearStoredResults();
     conversationUsage = { ...EMPTY_USAGE };
     clearTodos();
-    panel.clear();
+    panel.clear(keepAttachments);
     panel.setStatus("");
     panel.setUsage(conversationUsage);
-  });
+  }
+
+  panel.onNew(() => switchChat(() => {
+    snapshotInFlightToMessages();
+    persistCurrentConvo();
+    // The New button already cleared attachments synchronously.
+    clearConversationState(true);
+  }));
 
   panel.onStop(() => {
+    conversationEpoch++;
+    pendingScheduledTurn?.controller.abort(new Error("The scheduled task was stopped."));
     abortController?.abort(new Error("user_abort"));
     void peers.stop();
     if (!running) {panel.setSending(false); panel.setLoadingStatus(null); panel.setStatus("Stopped");}
@@ -588,15 +635,7 @@ async function bootstrap(): Promise<void> {
       });
     });
   };
-  panel.onLoadConversation(async (id) => {
-    const external=await getConversation(id);
-    if(external?.source==="mcp"){await externalHistory(external,false,panel);return;}
-    await stopBeforeConversationSwitch();
-    await peers.reset(); peerModel = undefined;
-    snapshotInFlightToMessages();
-    persistCurrentConvo();
-    const convo = await getConversation(id);
-    if (!convo) return;
+  function loadConversationState(convo: NonNullable<Awaited<ReturnType<typeof getConversation>>>) {
     currentConvoId = convo.id;
     currentConvoTitle = convo.title;
     conversationMessages = (convo.messages as any[]) ?? [];
@@ -610,25 +649,33 @@ async function bootstrap(): Promise<void> {
     replayTodosFromMessages(conversationMessages);
     panel.setStatus(`Loaded: ${convo.title}`);
     panel.setUsage(conversationUsage);
+  }
+
+  panel.onLoadConversation((id, source) => {
+    // MCP history opens as a read-only overlay without switching the chat.
+    if (source === "mcp") {
+      return getConversation(id).then(external => {
+        if (external?.source === "mcp") return externalHistory(external, false, panel);
+      });
+    }
+    if (pendingScheduledTurn && id === currentConvoId) return;
+    return switchChat(async () => {
+      peerModel = undefined;
+      snapshotInFlightToMessages();
+      persistCurrentConvo();
+      const convo = await getConversation(id);
+      if (!convo) throw new Error("Conversation not found.");
+      loadConversationState(convo);
+    });
   });
   panel.onDeleteConversation(async (id) => {
-    if (id === currentConvoId) {
-      await stopBeforeConversationSwitch();
-      await peers.reset(); peerSessionId = newConversationId(); peerModel = undefined;
-    }
-    await deleteConversation(id);
-    if (id === currentConvoId) {
-      currentConvoId = null;
-      currentConvoTitle = "";
-      conversationMessages = [];
-      toolCards.clear();
-      setModelContext(null);
-      clearStoredResults();
-      conversationUsage = { ...EMPTY_USAGE };
-      clearTodos();
-      panel.clear();
-      panel.setStatus("");
-      panel.setUsage(conversationUsage);
+    if (id === currentConvoId || switchingChat) {
+      await switchChat(async () => {
+        await deleteConversation(id);
+        if (id === currentConvoId) clearConversationState();
+      });
+    } else {
+      await deleteConversation(id);
     }
     await refreshHistory();
   });
@@ -673,9 +720,32 @@ async function bootstrap(): Promise<void> {
   //                          adding a user bubble so the UI stays clean).
   async function runAgentTurn(
     prompt: string,
-    opts: { hidden?: boolean; images?: ImageAttachment[]; peerMessage?: PeerMessage } = {},
-  ): Promise<void> {
-    if (running) return;
+    opts: { hidden?: boolean; images?: ImageAttachment[]; peerMessage?: PeerMessage; fromUser?: boolean;
+      scheduled?: ScheduledChatTurn } = {},
+  ): Promise<ScheduledResult | { status: "waiting" } | void> {
+    if (running || switchingChat) return;
+    const epoch = conversationEpoch;
+    // A different tab can delete this chat while it is still visible here.
+    // Check the marker before reusing its history, model context or peer identity.
+    if (currentConvoId && !opts.scheduled && !opts.peerMessage) {
+      const id = currentConvoId;
+      const superseded = () => running || epoch !== conversationEpoch || id !== currentConvoId;
+      panel.setSending(true);
+      try {
+        const deleted = await send("sw:session", { op: "is_deleted", id });
+        if (superseded()) return;
+        if (deleted) {
+          await peers.reset();
+          if (superseded()) return;
+          clearConversationState(true);
+        }
+      } catch (error) {
+        if (!superseded()) panel.addErrorMessage(`Error: ${describeTurnError(error)}`);
+        return;
+      } finally {
+        if (!running && epoch === conversationEpoch) panel.setSending(peers.waiting);
+      }
+    }
     const turnStarted=Date.now(),turnFlow=crypto.randomUUID();let firstResponse=false;
     const settings = {...getSettings(), ...peerModel} as ReturnType<typeof getSettings>;
     // Hosted provider: account-token auth, handled inside createAgent.
@@ -683,11 +753,12 @@ async function bootstrap(): Promise<void> {
     if (settings.provider !== "xgoose-hosted" && !getProviderApiKey(settings)) {
       track("panel_api_key_empty_state_shown", { provider: settings.provider });
       panel.setApiKeyMissing(true, () => send("sw:open_options", undefined));
+      if (opts.scheduled) return { status: "failed", text: "Configure an AI provider before running this scheduled task." };
       await peers.begin(); await peers.finish("failed", "Configure an AI provider before running this peer");
       return;
     }
 
-    if (!opts.hidden) {
+    if (!opts.hidden && !opts.scheduled) {
       track("chat_message_sent", {flow_id:turnFlow,
         provider: settings.provider,
         model: settings.model,
@@ -726,6 +797,9 @@ async function bootstrap(): Promise<void> {
     running = true;
     runSettled = new Promise<void>(resolve => { resolveRunSettled = resolve; });
     abortController = new AbortController();
+    const cancelScheduledTurn = () => abortController?.abort(opts.scheduled?.signal.reason);
+    opts.scheduled?.signal.addEventListener("abort", cancelScheduledTurn, { once: true });
+    if (opts.scheduled?.signal.aborted) cancelScheduledTurn();
 
     const journalRunId = crypto.randomUUID();
     const journalSessionId = currentConvoId!;
@@ -744,6 +818,8 @@ async function bootstrap(): Promise<void> {
     let turnErrorDisplay: string | null = null;
     let peerOutcome: "completed" | "failed" | "cancelled" = "completed";
     let peerResult = "";
+    let scheduledAnswer = "";
+    const scheduled = opts.scheduled;
     let assistantBubble: ReturnType<Panel["addAssistantBubble"]> | null = null;
     let reasoningBlock: ReturnType<Panel["addReasoningBlock"]> | null = null;
 
@@ -781,6 +857,9 @@ async function bootstrap(): Promise<void> {
         void persistCurrentConvo().catch(error => console.warn("[xgoose] conversation save failed", error));
       }
       abortController.signal.throwIfAborted();
+      if (opts.scheduled && currentConvoId) {
+        await send("sw:scheduled_bind_chat", { id: opts.scheduled.id, conversationId: currentConvoId });
+      }
       await peers.begin(journalRunId);
       abortController.signal.throwIfAborted();
       // Refresh consent before queuing the first message of a Hosted session.
@@ -864,7 +943,20 @@ async function bootstrap(): Promise<void> {
       // invalidate the whole prefix — but that was already true before, and
       // those events are rare relative to "user types another question".
       usageModel = settings.model;
-      const bundle = await createAgent({ settings, reminder, scriptsEnabled, notificationRunId:journalRunId,notificationTabId:peers.agent?.tabId??undefined, peerTools: peers.tools(), shouldYield: () => peers.waiting, onProviderResponse: async event=>{await record(event);} });
+      const bundle = await createAgent({
+        settings, reminder, scriptsEnabled, conversationId: currentConvoId ?? undefined,
+        scheduledRunId: scheduled?.id,
+        scheduledNtfyDestinations: scheduled?.ntfyDestinations,
+        // A scheduled run has a single completion alert, even across peer turns.
+        deferBrowserNotification: scheduled ? input => { scheduled.browserNotification ??= input; } : undefined,
+        onScheduledNotification: scheduled?.notifyWhen ? decision => { scheduled.notificationDecision = decision; } : undefined,
+        isScheduledNotificationSkipped: scheduled ? () => scheduled.notificationDecision === "skip" : undefined,
+        // The host page can dispatch synthetic events into the open panel.
+        allowScheduledTaskCreation: opts.fromUser || !!scheduled,
+        scheduledTaskUserText: opts.fromUser ? prompt : undefined,
+        notificationRunId: journalRunId, notificationTabId: peers.agent?.tabId ?? undefined,
+        peerTools: peers.tools(), shouldYield: () => peers.waiting, onProviderResponse: async event => { await record(event); },
+      });
       bundle.agent.subscribe(async event => {
         if (event.type === "text-delta" || event.type === "reasoning-delta") return;
         await record(event);
@@ -1013,6 +1105,9 @@ async function bootstrap(): Promise<void> {
 
       const response = await Promise.resolve(result.response).catch(() => null);
       peerResult = response?.messages.filter(m => m.role === "assistant").flatMap(m => Array.isArray(m.content) ? m.content.filter((p:any) => p.type === "text").map((p:any) => p.text) : [m.content]).join("\n") ?? "";
+      if (opts.scheduled) {
+        scheduledAnswer = cleanAssistantText(finalAnswerText(response?.messages ?? [])).trim();
+      }
       if (response?.reachedStepLimit) {peerOutcome = "failed"; peerResult = "Peer reached its step limit.\n" + peerResult;}
       const usage = await Promise.resolve(result.usage).catch(() => null);
       if (navigated) {
@@ -1120,13 +1215,15 @@ async function bootstrap(): Promise<void> {
         await Promise.all([
           record({type:abortController?.signal.aborted?"run-interrupted":"run-end",
             outcome:turnErrorDisplay ? "failed" : peers.waiting && peerOutcome === "completed" ? "waiting" : peerOutcome,
-            durationMs:Date.now()-turnStarted,sourceTabId:peers.agent?.tabId}),
+            durationMs:Date.now()-turnStarted,sourceTabId:peers.agent?.tabId,
+            ...(opts.scheduled ? { trigger: "scheduled", scheduledRunId: opts.scheduled.id } : {})}),
           persistCurrentConvo().catch(error => console.warn("[xgoose] final conversation save failed", error)),
           peers.finish(turnErrorDisplay ? "failed" : peerOutcome,
             turnErrorDisplay ?? peerResult).catch(error => panel.setStatus(`Peer: ${error.message}`)),
         ]);
       } finally {
         assistantBubble?.finalize();
+        opts.scheduled?.signal.removeEventListener("abort", cancelScheduledTurn);
         abortController = null;
         running = false;
         inFlight = null;
@@ -1135,6 +1232,16 @@ async function bootstrap(): Promise<void> {
         resolveRunSettled?.();
         resolveRunSettled = undefined;
       }
+    }
+    if (opts.scheduled) {
+      if (opts.scheduled.signal.aborted) return { status: "failed", text: String(opts.scheduled.signal.reason?.message ?? "The scheduled task was stopped.") };
+      if (turnErrorDisplay || peerOutcome !== "completed") {
+        return { status: "failed", text: turnErrorDisplay || peerResult || "The scheduled task was stopped." };
+      }
+      if (peers.waiting) return { status: "waiting" };
+      if (!scheduledAnswer) return { status: "failed", text: "The scheduled task returned no answer." };
+      return { status: "completed", text: scheduledAnswer,
+        ...(opts.scheduled.notificationDecision ? { notificationDecision: opts.scheduled.notificationDecision } : {}) };
     }
   }
 
@@ -1188,26 +1295,25 @@ async function bootstrap(): Promise<void> {
   // pill above the input; the drain loop below picks them up between
   // turns. `agentLoopActive` covers the brief gap *between* runAgentTurn
   // calls, so a second onSend can't accidentally start a parallel loop.
-  async function processQueue(initial?: string,images:ImageAttachment[]=[]): Promise<void> {
-    const item=initial?{text:initial,images}:undefined;
-    if (agentLoopActive) {
-      if (initial && initial.trim()) {
-        queuedMessages.push(item!);
+  async function processQueue(initial?: PendingPrompt): Promise<void> {
+    if (agentLoopActive || waitingSchedule || switchingChat) {
+      if (initial?.text.trim()) {
+        queuedMessages.push(initial);
         panel.setQueuedMessages(queuedMessages.map(queueLabel));
       }
       return;
     }
     agentLoopActive = true;
     try {
-      if (initial && initial.trim()) {
-        await runAgentTurn(initial, { hidden: false,images });
+      if (initial?.text.trim()) {
+        await runAgentTurn(initial.text, { hidden: false, images: initial.images, fromUser: initial.fromUser });
       }
       // Keep waiting prompts in the shared queue so Stop and conversation
       // switches can discard every item that has not started yet.
-      while (queuedMessages.length > 0) {
+      while (!switchingChat && queuedMessages.length > 0) {
         const item = queuedMessages.shift()!;
         panel.setQueuedMessages(queuedMessages.map(queueLabel));
-        await runAgentTurn(item.text, { hidden: false,images:item.images });
+        await runAgentTurn(item.text, { hidden: false, images: item.images, fromUser: item.fromUser });
       }
     } finally {
       agentLoopActive = false;
@@ -1215,16 +1321,16 @@ async function bootstrap(): Promise<void> {
     }
   }
 
-  panel.onSend((prompt,images) => {
-    void processQueue(prompt,images).catch(error => {
+  panel.onSend((prompt, images, trusted) => {
+    void processQueue({ text: prompt, images, fromUser: trusted }).catch(error => {
       console.error("[xgoose] prompt queue failed", error);
       panel.addErrorMessage(`Error: ${describeTurnError(error)}`);
     });
   });
 
-  panel.onSkillActionRun(async (action) => {
+  panel.onSkillActionRun(async (action, trusted) => {
     if (!action.js || !await permissionGuide.check()) {
-      void processQueue(action.prompt);
+      void processQueue({ text: action.prompt, images: [], fromUser: trusted });
       return;
     }
     panel.addUserMessage(action.label);
@@ -1253,8 +1359,103 @@ async function bootstrap(): Promise<void> {
 
   void showRecommendations();
 
+  function waitForScheduledPeers(run: ScheduledChatTurn): Promise<ScheduledResult> {
+    return new Promise(resolve => {
+      const finish = (result: ScheduledResult) => {
+        if (waitingSchedule?.run !== run) return;
+        waitingSchedule = undefined;
+        run.signal.removeEventListener("abort", cancel);
+        resolve(result);
+      };
+      const cancel = () => {
+        finish({ status: "failed", text: String(run.signal.reason?.message ?? "The scheduled task was stopped.") });
+        void peers.stop().catch(() => {}).finally(() => {
+          panel.setSending(running);
+          if (!running) panel.setLoadingStatus(null);
+          if (queuedMessages.length) void processQueue();
+        });
+      };
+      waitingSchedule = { run, finish };
+      run.signal.addEventListener("abort", cancel, { once: true });
+      if (run.signal.aborted) cancel();
+    });
+  }
+
+  async function continueScheduledChat(id: string, epoch: number, controller: AbortController) {
+    let claimed = false;
+    try {
+      const run = await send("sw:scheduled_claim", { id, documentId: scheduledDocumentId });
+      if (!run) return;
+      claimed = true;
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(Math.max(1, run.deadline - Date.now()))]);
+      signal.throwIfAborted();
+      if (!matchesTaskPage(run.url, location.href)) throw new Error("The task tab moved to a different page.");
+      const scheduled: ScheduledChatTurn = { ...run, signal };
+      const result = await executeScheduledTask(run, signal, async () => {
+        // Wait for the user's turn without switching conversations.
+        while (running || agentLoopActive || peers.waiting || switchingChat) {
+          signal.throwIfAborted();
+          await new Promise(resolve => setTimeout(resolve, 250));
+        }
+        signal.throwIfAborted();
+        if (conversationEpoch !== epoch || !matchesTaskPage(run.url, location.href)) {
+          throw new Error("The task tab moved to a different page or chat.");
+        }
+        agentLoopActive = true;
+        try {
+          const chatId = currentConvoId ?? run.conversationId;
+          if (chatId) {
+            const saved = await getConversation(chatId);
+            if (currentConvoId === chatId && !saved && conversationEpoch === epoch) await peers.reset();
+            signal.throwIfAborted();
+            if (conversationEpoch !== epoch || !matchesTaskPage(run.url, location.href)) {
+              throw new Error("The task tab moved to a different page or chat.");
+            }
+            if (currentConvoId === chatId && !saved) clearConversationState();
+            if (!currentConvoId && saved?.origin === new URL(run.url).origin) {
+              peerSessionId = saved.id;
+              loadConversationState(saved);
+            }
+          }
+          if (currentConvoId && run.conversationId && currentConvoId !== run.conversationId) {
+            throw new Error("The task tab has a different chat open.");
+          }
+          const turn = await runAgentTurn(scheduledAgentPrompt(run), { scheduled });
+          if (!turn) return { status: "failed", text: "The scheduled task could not start." };
+          return turn.status === "waiting" ? waitForScheduledPeers(scheduled) : turn;
+        } finally {
+          agentLoopActive = false;
+          if (queuedMessages.length) void processQueue();
+          peers.kick();
+        }
+      });
+      if (result.status === "completed" && scheduled.browserNotification) result.browserNotification = scheduled.browserNotification;
+      await send("sw:scheduled_finish", { id, result, pageUrl: location.href });
+    } catch (error) {
+      if (claimed) await send("sw:scheduled_finish", {
+        id,
+        result: { status: "failed", text: error instanceof Error ? error.message : String(error) },
+      }).catch(() => {});
+    } finally {
+      if (pendingScheduledTurn?.id === id) pendingScheduledTurn = undefined;
+    }
+  }
+
   // SW push messages.
   registerRouter({
+    "cs:scheduled_ping": ({ url }) => !isAgentPage() && matchesTaskPage(url, location.href)
+      ? { conversationId: currentConvoId, documentId: scheduledDocumentId } : null,
+    "cs:scheduled_start": ({ id, url }) => {
+      if (isAgentPage() || switchingChat || !matchesTaskPage(url, location.href)) return false;
+      if (pendingScheduledTurn) return pendingScheduledTurn.id === id;
+      const controller = new AbortController();
+      pendingScheduledTurn = { id, controller };
+      void continueScheduledChat(id, conversationEpoch, controller);
+      return true;
+    },
+    "cs:scheduled_cancel": ({ id }) => {
+      if (pendingScheduledTurn?.id === id) pendingScheduledTurn.controller.abort(new Error("The scheduled task was stopped."));
+    },
     "cs:set_active_skills": async () => {
       // Source edits need reinjection, but resetting during a turn can
       // invalidate tools in use. Refresh always reapplies @detect filtering.
@@ -1266,6 +1467,9 @@ async function bootstrap(): Promise<void> {
     },
   });
   peers.start();
+  if (!isAgentPage()) void scheduledTasksEnabled()
+    .then(enabled => enabled ? send("sw:scheduled_tab_ready", undefined) : undefined)
+    .catch(() => {});
 }
 
 function installOneClickSkillLinks(): void {
@@ -1812,13 +2016,6 @@ type ShareTranscriptMessage = {
 
 function shareSite(url: string): string {
   return /^https?:/.test(url) ? new URL(url).hostname.replace(/^www\./, "") : "";
-}
-
-function transcriptText(content: unknown): string {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  return content.filter(part => part?.type === "text" && typeof part.text === "string")
-    .map(part => part.text).join("");
 }
 
 /** The conversation as question and answer pairs, with the steps the agent took for each. */

@@ -32,7 +32,7 @@ def build_archive(root, output):
     dist = root / 'apps/firefox/dist'
     if json.loads((dist / 'manifest.json').read_text()) != json.loads((root / 'apps/firefox/static/manifest.json').read_text()):
         raise ValueError('Built manifest differs from source; rebuild before packaging')
-    for required in ('background.js', 'content.js', 'pageBridge.js', 'popup.html', 'options.html'):
+    for required in ('background.js', 'content.js', 'pageBridge.js', 'popup.html', 'options.html', 'scheduled-run.html'):
         if not (dist / required).is_file():
             raise ValueError(f'Missing built extension file: {required}')
     registry = json.loads((dist / 'skills/registry.json').read_text())

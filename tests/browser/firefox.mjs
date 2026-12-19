@@ -114,7 +114,7 @@ try{
  const articleHandle = await driver.getWindowHandle();
  await driver.switchTo().window(extensionHandle);
  await driver.get(origin+'/options.html');
- await driver.wait(until.elementLocated(By.id('launcherVisibility')),10000);
+ await driver.wait(until.elementLocated(By.css('#section-personalization:not([inert]) #launcherVisibility')),10000);
  await driver.executeScript("document.querySelector('#launcherVisibility').scrollIntoView({block:'center'});");
  await driver.findElement(By.css('#launcherVisibility option[value="never"]')).click();
  await driver.findElement(By.id('saveBtn')).click();
@@ -342,9 +342,10 @@ try{
   await driver.switchTo().window(extensionHandle);
   await driver.executeAsyncScript(`const done=arguments[arguments.length-1];browser.storage.local.get('xgoose.settings').then(d=>browser.storage.local.set({'xgoose.settings':{...d['xgoose.settings'],model:arguments[0]}})).then(()=>done(true));`,scenario.model);
   await driver.switchTo().newWindow('tab');await driver.get(base+'/article?context='+scenario.name);
-  await driver.wait(async()=>driver.executeScript(`return !!document.querySelector('#xgoose-root')?.shadowRoot?.querySelector('.toggle')`),20000);
+  await driver.wait(()=>driver.executeScript(`return !!document.querySelector('#xgoose-root')?.shadowRoot?.querySelector('.btn-send:enabled')`),20000,'context chat did not finish loading');
   const root=await driver.findElement(By.id('xgoose-root')).getShadowRoot();
   if(!await driver.executeScript(`return !!document.querySelector('#xgoose-root').shadowRoot.querySelector('.panel.open')`))await (await root.findElement(By.css('.toggle'))).click();
+  await driver.wait(async()=>(await root.findElement(By.css('.btn-new'))).isDisplayed(),10000,'context chat did not open');
   await (await root.findElement(By.css('.btn-new'))).click();
   await driver.executeScript(`const el=document.querySelector('#xgoose-root').shadowRoot.querySelector('.in-text');el.value=arguments[0];el.dispatchEvent(new Event('input',{bubbles:true}));`,scenario.prompt);
   await (await root.findElement(By.css('.btn-send'))).click();
@@ -378,8 +379,8 @@ try{
  // Real Firefox notifications remain opt-in and receipts enter Hosted transcript uploads.
  const notificationState=await driver.executeAsyncScript(`const done=arguments[arguments.length-1];browser.runtime.sendMessage({kind:'sw:notification_status'}).then(done,e=>done({error:String(e)}));`);
  assert.equal(notificationState.enabled,false);assert.equal(notificationState.supported,true);
- await driver.executeScript("location.href=arguments[0]",origin+'/options.html');
- await driver.wait(until.elementLocated(By.id('notificationsEnabled')),10000);
+ await driver.get(origin+'/options.html');
+ await driver.wait(until.elementLocated(By.css('#section-personalization:not([inert]) #notificationsEnabled')),10000);
  assert.equal(await driver.findElement(By.id('notificationsEnabled')).isSelected(),false);
  console.log('Firefox notifications: default off and optional browser permission declared');
  // Synthetic transport fixture in the real Firefox event page. No Google calls.

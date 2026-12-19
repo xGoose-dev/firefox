@@ -52,6 +52,23 @@ test('a private page can register, run a chat, appear in tabs, and receive a pee
   assert.equal((await f.call({op:'take'},'document-b','other')).message.text,'Read this page');
 });
 
+test('a scheduled wait only claims replies from its selected peers and leaves unrelated work queued', async () => {
+  const f = broker();
+  f.peerState.agents.target = {...agent('target', 'document-b'), tabId: 2};
+  f.peerState.agents.other = {...agent('other', 'document-c'), tabId: 3};
+  await f.call({op: 'wait', agentIds: ['target']});
+  await f.call({op: 'settle', runId: 'run-1', outcome: 'waiting', text: ''});
+  await f.call({op: 'send', agentId: 'page', requestId: 'unrelated', message: 'Other chat'}, 'document-c', 'other');
+  queuePeerTask(f.peerState, 'another-task', 'target', 'page', 'New task');
+  assert.equal((await f.call({op: 'take', deferTasks: true})).message, null);
+  await f.call({op: 'settle', runId: 'run-1', outcome: 'completed', text: 'Scheduled result'}, 'document-b', 'target');
+  assert.equal((await f.call({op: 'take', deferTasks: true})).message.text, 'Scheduled result');
+  await f.call({op: 'begin', runId: 'continued', model});
+  await f.call({op: 'settle', runId: 'continued', outcome: 'completed', text: 'Done'});
+  assert.equal((await f.call({op: 'take'})).message.text, 'Other chat');
+  assert.equal(f.peerState.tasks['another-task'].status, 'queued');
+});
+
 test('a same-document loading/complete cycle preserves its running peer',async()=>{
   const f=broker();await f.updated('loading');assert.equal(f.peerState.agents.page.status,'running');
   await f.updated('complete');assert.equal(f.peerState.agents.page.status,'running');

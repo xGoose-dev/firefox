@@ -113,6 +113,7 @@ function copyStatics() {
       'popup.html',
       'popup.css',
       'options.html',
+      'scheduled-run.html',
       'onboarding.html',
       'skills-help.html',
       'starter-skill.xgs.js',

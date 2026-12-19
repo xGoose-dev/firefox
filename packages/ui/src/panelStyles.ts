@@ -382,6 +382,12 @@ export const PANEL_CSS = `
 .tool-detail.open{display:block}
 .tool-detail .section{margin-top:6px;font-size:var(--fs-2xs);color:var(--text-faint);font-weight:600}
 .tool-detail pre{margin:3px 0 0;white-space:pre-wrap;word-break:break-word;font-size:var(--fs-2xs);line-height:1.45;color:var(--text-muted)}
+.tool-output-list{padding:0;margin:4px 0;list-style:none;font-size:var(--fs-xs)}
+.tool-output-list li{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:5px 0}
+.tool-output-list li>span:first-child{flex:1 1 120px;overflow-wrap:anywhere}
+.tool-output-list small{display:block;color:var(--text-muted)}
+.tool-output-list button{font:inherit;color:var(--text);background:var(--bg-hover);border:1px solid var(--border);border-radius:6px;padding:3px 8px;cursor:pointer}
+.tool-output-list [role="status"]{flex:1 0 100%;color:var(--text-muted)}
 .tool-detail pre.code{
   background:var(--code-bg);color:var(--code-text);padding:8px 10px;border-radius:8px;
   white-space:pre;overflow-x:auto;word-break:normal;

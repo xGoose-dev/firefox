@@ -124,6 +124,7 @@ export type CreatePanelOpts = {
   /** Safari keeps controls within the visible page when zoom or a keyboard changes it. */
   visualViewport?: boolean;
   editableSkills?: boolean;
+  renderToolOutput?: (name: string, output: unknown) => HTMLElement | undefined;
 };
 
 export type Panel = {
@@ -160,7 +161,7 @@ export type Panel = {
     actions: Array<{ id?: string; label: string; prompt: string; js?: string }>,
   ): void;
   onSkillActionRun(
-    cb: (action: { label: string; prompt: string; js?: string }) => void,
+    cb: (action: { label: string; prompt: string; js?: string }, trusted: boolean) => void,
   ): void;
   setApiKeyMissing(missing: boolean, openSettings: () => void): void;
   clear(): void;
@@ -210,7 +211,7 @@ export type Panel = {
   onLayoutChange(cb: (layout: Layout) => void): void;
 
   // Event wiring
-  onSend(cb: (text: string, images?: ImageAttachment[]) => void): void;
+  onSend(cb: (text: string, images: ImageAttachment[], trusted: boolean) => void): void;
   onStop(cb: () => void): void;
   /** Fires when the user clicks × on a queued-message pill. Index matches
    *  the array last passed to `setQueuedMessages`. */
@@ -401,7 +402,7 @@ export function createPanel(opts: CreatePanelOpts = {}): Panel {
   const btnExpand = $(".btn-expand") as HTMLButtonElement;
 
   const handlers = {
-    send: null as null | ((t: string, images?: ImageAttachment[]) => void),
+    send: null as Parameters<Panel["onSend"]>[0] | null,
     stop: null as null | (() => void),
     cancelQueued: null as null | ((index: number) => void),
     fresh: null as null | (() => void),
@@ -425,9 +426,7 @@ export function createPanel(opts: CreatePanelOpts = {}): Panel {
           action: "edit" | "disable" | "enable" | "read",
           name: string,
         ) => void),
-    skillActionRun: null as
-      | null
-      | ((action: { label: string; prompt: string; js?: string }) => void),
+    skillActionRun: null as Parameters<Panel["onSkillActionRun"]>[0] | null,
   };
 
   // ── layout: button position + panel size ──
@@ -1112,7 +1111,7 @@ export function createPanel(opts: CreatePanelOpts = {}): Panel {
   inputEl.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !(e as any).isComposing) {
       e.preventDefault();
-      sendBtn.click();
+      submitPrompt(e);
     }
   });
 
@@ -1120,14 +1119,15 @@ export function createPanel(opts: CreatePanelOpts = {}): Panel {
   // running, and the content script's onSend handler decides whether to
   // start a turn or queue the prompt for after the current turn finishes.
   // Stop is its own dedicated button (only visible while running).
-  sendBtn.addEventListener("click", () => {
+  function submitPrompt(event: Event): void {
     const text = inputEl.value.trim();
-    if (!handlers.send || imagePreparing || (!text && !pendingImages.length)) return;
+    if (sendBtn.disabled || !handlers.send || imagePreparing || (!text && !pendingImages.length)) return;
     const images=pendingImages;pendingImages=[];renderImages();imageError.hidden=true;
     inputEl.value = "";
     inputEl.style.height = "auto";
-    handlers.send?.(text || "What is in this image?", images);
-  });
+    handlers.send(text || "What is in this image?", images, event.isTrusted);
+  }
+  sendBtn.addEventListener("click", submitPrompt);
 
   stopBtn.addEventListener("click", () => {
     if (stopBtn.disabled) return;
@@ -1165,7 +1165,7 @@ export function createPanel(opts: CreatePanelOpts = {}): Panel {
         label: actionBtn.textContent ?? "",
         prompt: actionBtn.dataset.prompt ?? "",
         js: actionBtn.dataset.js || undefined,
-      });
+      }, e.isTrusted);
       return;
     }
     // Prefill shortcuts (example prompts): just populate the composer.
@@ -1270,16 +1270,21 @@ export function createPanel(opts: CreatePanelOpts = {}): Panel {
       }
     }
 
+    let customOutput: HTMLElement | undefined;
     if (error) {
       parts.push(`<div class="section">Error</div><pre>${esc(error)}</pre>`);
     } else if (output !== undefined) {
-      const raw = typeof output === "string" ? output : safeJson(output);
-      const trunc =
-        raw.length > 4000 ? raw.slice(0, 4000) + "\n…[truncated]" : raw;
-      parts.push(`<div class="section">Output</div><pre>${esc(trunc)}</pre>`);
+      parts.push('<div class="section">Output</div>');
+      customOutput = opts.renderToolOutput?.(name, output);
+      if (!customOutput) {
+        const raw = typeof output === "string" ? output : safeJson(output);
+        const trunc = raw.length > 4000 ? raw.slice(0, 4000) + "\n…[truncated]" : raw;
+        parts.push(`<pre>${esc(trunc)}</pre>`);
+      }
     }
 
     detail.innerHTML = parts.join("");
+    if (customOutput) detail.append(customOutput);
   }
 
   // ── activity groups ──

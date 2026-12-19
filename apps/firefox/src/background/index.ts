@@ -1,4 +1,8 @@
-import { listNtfyChannels, sendNtfy } from "./ntfy";
+import { listNtfyChannels, saveNtfyChannel } from "./ntfy";
+import { sendNtfyNotification, manageNtfySettings,
+  bindScheduledConversation, claimScheduledRun, noteScheduledTabReady, deleteScheduledTask, finishScheduledRun, installScheduledTaskEvents,
+  listAgentScheduledTasks, listScheduledTasks, runScheduledTaskNow, saveScheduledTask, setScheduledTaskEnabled, setScheduledTasksFlag,
+} from "./scheduledTasks";
 import "./localMcp";
 import {searchWeb,abortSearch} from "./search";
 import {notificationStatus,emitNotification,installNotificationEvents} from "./notifications";
@@ -82,9 +86,23 @@ chrome.runtime.onInstalled.addListener(async ({reason}) => {
 
 installPeerEvents();
 installNotificationEvents();
+installScheduledTaskEvents();
 registerRouter({
   "sw:ntfy_channels": listNtfyChannels,
-  "sw:ntfy_send": sendNtfy,
+  "sw:ntfy_settings": manageNtfySettings,
+  "sw:ntfy_save_channel": saveNtfyChannel,
+  "sw:ntfy_send": (push, sender, { scheduledRunId }) => sendNtfyNotification(push, sender, scheduledRunId),
+  "sw:scheduled_list": (_payload, sender) => listScheduledTasks(sender),
+  "sw:scheduled_agent_list": ({ sourceConversationId }, sender) => listAgentScheduledTasks(sourceConversationId, sender),
+  "sw:scheduled_flag": ({ enabled }, sender) => setScheduledTasksFlag(enabled, sender),
+  "sw:scheduled_save": saveScheduledTask,
+  "sw:scheduled_delete": deleteScheduledTask,
+  "sw:scheduled_run_now": runScheduledTaskNow,
+  "sw:scheduled_enabled": ({ id, enabled }, sender) => setScheduledTaskEnabled(id, enabled, sender),
+  "sw:scheduled_claim": (payload, sender) => claimScheduledRun(sender, payload),
+  "sw:scheduled_bind_chat": ({ id, conversationId }, sender) => bindScheduledConversation(id, conversationId, sender),
+  "sw:scheduled_tab_ready": (_payload, sender) => noteScheduledTabReady(sender),
+  "sw:scheduled_finish": finishScheduledRun,
   "sw:search_web": searchWeb,
   "sw:search_abort": abortSearch,
   "sw:notification_status": notificationStatus,

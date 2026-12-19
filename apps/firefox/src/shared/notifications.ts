@@ -8,7 +8,7 @@ export interface NotificationRequest {
 }
 export interface NotificationReceipt {
   sent:boolean;
-  reason:"sent"|"disabled"|"permission_denied"|"active"|"duplicate"|"unavailable";
+  reason:"sent"|"queued"|"disabled"|"permission_denied"|"active"|"duplicate"|"unavailable";
   notificationId?:string;
   title?:string;
   message?:string;

@@ -123,7 +123,7 @@ export function peerCommand(request: PeerRequest, sender: chrome.runtime.Message
           putPeerMessage(state, {id: `${me.id}:${op.requestId}`, from: me.id, to: op.agentId, kind: "message", text: op.message, state: "pending"});
           return {delivered: "queued", messageId: `${me.id}:${op.requestId}`};
         }
-        case "take": return {message: claimPeerMessage(state, me.id), agent};
+        case "take": return {message: claimPeerMessage(state, me.id, op.deferTasks), agent};
         case "begin": {
           const message = state.messages.find(item => item.id === agent.activeMessageId);
           agent.traceId = message?.traceId ?? (agent.activeTaskId ? state.tasks[agent.activeTaskId]?.traceId : undefined) ?? op.runId;

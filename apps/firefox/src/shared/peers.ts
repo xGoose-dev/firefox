@@ -2,7 +2,8 @@ import type { PeerAgent, PeerMessage, PeerModel } from "../../../../packages/cor
 export type { PeerAgent, PeerMessage, PeerModel };
 export type PeerOperation =
   | {op: "register"; sessionId: string; model: PeerModel; requestedId?: string}
-  | {op: "list" | "tabs" | "take" | "stop"}
+  | {op: "list" | "tabs" | "stop"}
+  | {op: "take"; deferTasks?: boolean}
   | {op: "spawn"; requestId: string; task: string; url?: string; tabId?: number}
   | {op: "send"; requestId: string; agentId: string; message: string}
   | {op: "wait"; agentIds: string[]}

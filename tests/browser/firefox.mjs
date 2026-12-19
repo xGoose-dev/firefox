@@ -114,7 +114,7 @@ try{
  const articleHandle = await driver.getWindowHandle();
  await driver.switchTo().window(extensionHandle);
  await driver.get(origin+'/options.html');
- await driver.wait(until.elementLocated(By.id('launcherVisibility')),10000);
+ await driver.wait(until.elementLocated(By.css('#section-personalization:not([inert]) #launcherVisibility')),10000);
  await driver.executeScript("document.querySelector('#launcherVisibility').scrollIntoView({block:'center'});");
  await driver.findElement(By.css('#launcherVisibility option[value="never"]')).click();
  await driver.findElement(By.id('saveBtn')).click();

@@ -33,7 +33,7 @@ class ReleaseSafetyTest(unittest.TestCase):
         self.dist = self.root / 'apps/firefox/dist'
         (self.dist / 'skills').mkdir(parents=True)
         shutil.copyfile(self.root / 'apps/firefox/static/manifest.json', self.dist / 'manifest.json')
-        for file in ('background.js', 'content.js', 'pageBridge.js', 'popup.html', 'options.html'):
+        for file in ('background.js', 'content.js', 'pageBridge.js', 'popup.html', 'options.html', 'scheduled-run.html'):
             (self.dist / file).write_text('fixture')
         (self.root / 'apps/firefox/skills').mkdir()
         (self.root / 'apps/firefox/skills/fixture.xgs.js').write_text('authored fixture')
@@ -64,6 +64,11 @@ class ReleaseSafetyTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'replace'):
             release.build_archive(self.root, output)
         self.assertEqual((output / before['archive']).read_bytes(), archive)
+
+    def test_missing_scheduled_tab_page_fails_packaging(self):
+        (self.dist / 'scheduled-run.html').unlink()
+        with self.assertRaisesRegex(ValueError, 'scheduled-run.html'):
+            release.build_archive(self.root, self.root / 'out')
 
     def test_source_and_lockfile_version_mismatch_fail(self):
         path = self.root / 'package-lock.json'

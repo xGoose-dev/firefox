@@ -34,6 +34,7 @@ export class PagePeers {
     sessionId: () => string;
     model: () => PeerModel;
     busy: () => boolean;
+    deferTasks?: () => boolean;
     lock: () => void;
     unlock: () => void;
     receive: (message: PeerMessage, agent: PeerAgent) => Promise<void>;
@@ -87,7 +88,7 @@ export class PagePeers {
       if (this.host.busy() || this.stopped) return;
       this.host.lock(); locked = true;
       while (!this.stopped) {
-        const result = await this.rpc({op: "take"});
+        const result = await this.rpc({op: "take", deferTasks: this.host.deferTasks?.()});
         if (!result.message) break;
         this.agent = result.agent;
         await this.host.receive(result.message, this.agent!);

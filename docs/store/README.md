@@ -1,10 +1,10 @@
 # Firefox store submission
 
-Version: 0.3.1. Add-on ID: `xgoose@uscard.dev`.
+Firefox 0.5.25 uses the add-on ID `xgoose@uscard.dev`.
 Existing store listing: https://addons.mozilla.org/firefox/addon/xgoose/
 Public source: https://github.com/xGoose-dev/firefox
 
-The Firefox release is based on xgoose 0.3.1 with 34 packaged skills. Its manifest
+The Firefox release includes 59 packaged skills. Its manifest
 uses a background event page, Firefox 153 document-scoped script execution,
 optional User Scripts, built-in data consent, and disabled private-browsing access.
 

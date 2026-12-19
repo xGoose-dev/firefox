@@ -1,4 +1,4 @@
-# Mozilla reviewer instructions — xgoose 0.3.3 for Firefox
+# Mozilla reviewer instructions — xgoose 0.5.25 for Firefox
 
 This is an update of the existing listed extension `xgoose@uscard.dev`.
 Public source: https://github.com/xGoose-dev/firefox
@@ -42,6 +42,25 @@ Enable User Scripts in Settings/Getting started and select Allow user scripts in
 optional permission is used for explicitly installed community scripts, edited skills and custom page actions.
 Installed scripts and their source can be inspected, disabled and deleted in Settings.
 Online skill updates require the user's explicit action.
+
+## Scheduled tasks in 0.5.25
+
+Scheduling is off by default. In Settings, enable Scheduled tasks, add a site,
+choose a time zone and cron schedule, then choose Run now to test it. A task can
+use the existing chat or open a tab. The extension uses the existing alarms
+permission to wake the Firefox event page. The new tabGroups permission lets it
+group task tabs under xgoose on supported browsers. The new unlimitedStorage
+permission covers the local task list, run history and pending notifications.
+
+JavaScript conditions written by a user run through the same optional Firefox
+User Scripts permission as custom page actions. Packaged expressions use the
+bundled parser. Browser alerts require the optional notifications permission.
+Desktop users who set up ntfy on their account can send results to their chosen
+channels. The task list and audit log stay in local extension storage.
+
+Run `FIREFOX_BINARY=/path/to/firefox npm run test:scheduled-tasks` to exercise
+the scheduler with a temporary profile and local provider, including restart
+and missed-run behavior.
 
 ## Firefox adaptation
 

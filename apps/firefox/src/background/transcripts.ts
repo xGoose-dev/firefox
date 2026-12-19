@@ -33,7 +33,7 @@ export async function recordJournal(value:JournalEvent,sender:chrome.runtime.Mes
   const event={...value,ownerId:account?.user.id,event:redactTranscript({...value.event,site,tabId:sender.tab?.id,documentId:sender.documentId})};
   const upload=value.provider==="hosted"&&!!account&&!!cached?.hosted;
   await journal(event,upload);
-  if(value.event.type==="run-end"&&value.event.outcome==="completed"){
+  if(value.event.type==="run-end"&&value.event.outcome==="completed"&&value.event.trigger!=="scheduled"){
     const receipt=await emitNotification({mode:"completion",runId:value.runId,tabId:value.event.sourceTabId},sender);
     if(receipt.reason!=="disabled")await journal({...event,id:crypto.randomUUID(),at:Date.now(),event:{...(event.event as Record<string,unknown>),type:"notification",mode:"completion",receipt}},upload);
   }

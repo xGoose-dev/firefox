@@ -24,6 +24,7 @@ jobs:
           tar -xf "$RUNNER_TEMP/firefox.tar.xz" -C "$RUNNER_TEMP"
           echo "FIREFOX_BINARY=$RUNNER_TEMP/firefox/firefox" >> "$GITHUB_ENV"
       - run: npm run e2e
+      - run: npm run test:scheduled-tasks
       - run: python3 -m unittest discover -s tests -p 'release_test.py'
       - run: npm run package
       - name: Preserve reproducible source for Mozilla review

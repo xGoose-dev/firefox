@@ -1,6 +1,6 @@
 {
   "name": "xgoose-extension-firefox",
-  "version": "0.5.24",
+  "version": "0.5.25",
   "private": true,
   "description": "Chrome MV3 host for the xgoose agent, built on top of @xgoose/core, @xgoose/page-controller, and @xgoose/ui.",
   "type": "module",
@@ -17,6 +17,8 @@
     "@xgoose/page-controller": "0.2.0",
     "@xgoose/skill-runtime": "0.2.0",
     "@xgoose/ui": "0.2.0",
+    "cron-parser": "5.10.7",
+    "jsep": "1.6.0",
     "parse5": "^8.0.1",
     "webext-patterns": "^1.3.0",
     "zod": "^3.24.0",

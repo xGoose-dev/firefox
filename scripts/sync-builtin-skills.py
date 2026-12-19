@@ -92,7 +92,7 @@ def sync_upstream(upstream, skill_dir, skills, *, check_only=False):
         path.write_bytes(source)
         print(f'{path.name}: {previous} → {current}')
     pin = skill_dir / 'upstream-revision.txt'
-    if not check_only and (updates or not pin.exists()):
+    if not check_only and (not pin.exists() or pin.read_text().strip() != commit):
         pin.write_text(commit + '\n')
     print(f'Checked {len(skills)} official built-ins against {commit}. Updated {len(updates)}.')
 

@@ -826,7 +826,7 @@ async function bootstrap(): Promise<void> {
         siteMemoryOrigin: origin,
       });
       const reminder =
-        baseReminder +
+        (baseReminder ?? "") +
         `\n# Peer agents\nYour agent ID is ${peers.agent?.id}. All agents are equal peers with separate contexts. Use list_tabs to find open pages, spawn_agent to start work in an existing tabId or a new background page, send_message to collaborate, and wait_agents to yield until results arrive. Task completion sends a result receipt to the requesting peer. Ordinary messages need no acknowledgement unless a reply is useful. ${isAgentPage() ? "This is the built-in agent page. Use peers on website tabs for webpage tools." : "Your page tools operate only on this tab."}\n` +
         languageReminder(settings.answerLanguage) +
         (agentPage ? "" : scriptsEnabled ? "\n# Firefox skill execution\nThe User Scripts permission is granted. js_exec works like a CLI over this page: call skills with `await xgoose.skills.<ns>.<fn>(args)`, chain and paginate, filter and aggregate in code, and return what the answer needs. skill_call still runs single skill functions.\n" : "\n# Firefox skill execution\nUse skill_call({skill,function,args}) for website skill calls. This structured tool works for bundled skills without the optional User Scripts permission. Examples using xgoose.skills.ns.fn(args) describe the same function and arguments; translate them to skill_call. js_exec requires the optional User Scripts permission.\n") +

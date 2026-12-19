@@ -379,8 +379,8 @@ try{
  // Real Firefox notifications remain opt-in and receipts enter Hosted transcript uploads.
  const notificationState=await driver.executeAsyncScript(`const done=arguments[arguments.length-1];browser.runtime.sendMessage({kind:'sw:notification_status'}).then(done,e=>done({error:String(e)}));`);
  assert.equal(notificationState.enabled,false);assert.equal(notificationState.supported,true);
- await driver.executeScript("location.href=arguments[0]",origin+'/options.html');
- await driver.wait(until.elementLocated(By.id('notificationsEnabled')),10000);
+ await driver.get(origin+'/options.html');
+ await driver.wait(until.elementLocated(By.css('#section-personalization:not([inert]) #notificationsEnabled')),10000);
  assert.equal(await driver.findElement(By.id('notificationsEnabled')).isSelected(),false);
  console.log('Firefox notifications: default off and optional browser permission declared');
  // Synthetic transport fixture in the real Firefox event page. No Google calls.

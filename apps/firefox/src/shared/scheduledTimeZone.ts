@@ -20,7 +20,7 @@ function canonicalZone(zone: string): string | undefined {
 export function scheduledTimeZoneOverride(userText: string | undefined, requested?: string): string | undefined {
   if (!userText) return undefined;
   const zones = new Set<string>();
-  const text = userText.replace(/https?:\/\/\S+/giu, " ").replace(/−/gu, "-").replace(
+  const text = userText.replace(/https?:\/\/[^\s，。！？；、：）】》]+/giu, " ").replace(/−/gu, "-").replace(
     /\b(?:Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc)\/[\w+-]+(?:\/[\w+-]+)*\b/giu,
     reference => {
       const zone = canonicalZone(reference);

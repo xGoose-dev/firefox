@@ -48,15 +48,17 @@ Online skill updates require the user's explicit action.
 Scheduling is off by default. In Settings, enable Scheduled tasks, add a site,
 choose a time zone and cron schedule, then choose Run now to test it. A task can
 use the existing chat or open a tab. The extension uses the existing alarms
-permission to wake the Firefox event page. The new tabGroups permission lets it
-group task tabs under xgoose on supported browsers. The new unlimitedStorage
-permission covers the local task list, run history and pending notifications.
+permission to wake the Firefox event page. Enabling tasks requests the optional
+tabGroups permission to group task tabs under xgoose. Tasks can also run without
+tab groups. The new unlimitedStorage permission covers the local task list,
+run history and pending notifications.
 
 JavaScript conditions written by a user run through the same optional Firefox
 User Scripts permission as custom page actions. Packaged expressions use the
 bundled parser. Browser alerts require the optional notifications permission.
 Desktop users who set up ntfy on their account can send results to their chosen
-channels. The task list and audit log stay in local extension storage.
+channels. On Android, a matching condition continues in the chat and browser
+alerts remain available. The task list and audit log stay in local extension storage.
 
 Run `FIREFOX_BINARY=/path/to/firefox npm run test:scheduled-tasks` to exercise
 the scheduler with a temporary profile and local provider, including restart

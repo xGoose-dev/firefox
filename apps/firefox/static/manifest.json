@@ -16,7 +16,6 @@
     "scripting",
     "activeTab",
     "tabs",
-    "tabGroups",
     "alarms"
   ],
   "host_permissions": [
@@ -127,6 +126,7 @@
     }
   },
   "optional_permissions": [
+    "tabGroups",
     "notifications",
     "userScripts"
   ],

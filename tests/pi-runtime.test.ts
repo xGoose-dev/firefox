@@ -6,6 +6,7 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import {receivePeerResult} from "../packages/core/src/peerAgents.ts";
 import {setResultBudget,storedResult} from "../packages/core/src/resultStore.ts";
 import { createAgent } from "../packages/core/src/createAgent.ts";
+import { finalAnswerText } from "../apps/firefox/src/content/answerText.ts";
 import { defineTool } from "../packages/core/src/tools/buildTool.ts";
 import { createResultTransformTool } from "../packages/core/src/tools/resultTransform.ts";
 import {createRememberTool,createForgetTool} from '../packages/core/src/tools/memory.ts';
@@ -239,7 +240,21 @@ test("an answer cut off by the output cap continues instead of ending mid-senten
   assert.deepEqual(steps,[false,true]);
   assert.equal(requests,2);
   assert.deepEqual(saved.messages.map(m=>m.role),["assistant","assistant"]);
+  assert.equal(finalAnswerText(saved.messages),"First half of the answer.");
   assert.match(JSON.stringify(saved.modelContext.at(-2)),/cut off by the output limit/);
+});
+test("scheduled results include only the final answer across tool and continuation boundaries", () => {
+  const draft = { role: "assistant", content: "Checking…" };
+  const call = { role: "assistant", content: [{ type: "text", text: "Looking up" }, { type: "tool-call" }] };
+  const tool = { role: "tool", content: "raw result" };
+  const answer = [
+    { role: "assistant", content: "A " },
+    { role: "assistant", content: [{ type: "reasoning", text: "private" }, { type: "text", text: "long" }] },
+    { role: "assistant", content: " answer." },
+  ];
+  assert.equal(finalAnswerText([draft, call, tool, ...answer]), "A long answer.");
+  assert.equal(finalAnswerText([draft, call, ...answer]), "A long answer.");
+  assert.equal(finalAnswerText([draft, call, tool]), "");
 });
 test("concurrency-safe calls in one turn run together while other calls run alone in order",async()=>{
   let active=0,peak=0;const order:string[]=[];

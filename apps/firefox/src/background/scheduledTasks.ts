@@ -24,7 +24,7 @@ import { getAccount } from "@/shared/account";
 import { failureReason } from "@/shared/analytics";
 import { appendScheduledAudit } from "./scheduledAudit";
 import {
-  findTaskChat, groupScheduledTab, isKeptTaskTab, prepareTaskTab, reconcileKeptTaskTabs,
+  detachKeptTaskTab, findTaskChat, groupScheduledTab, isKeptTaskTab, prepareTaskTab, reconcileKeptTaskTabs,
   scheduledTabLocation, scheduledTabMessage,
 } from "./scheduledTabs";
 
@@ -36,6 +36,7 @@ const RUN_LIMIT_MS = 10 * 60_000;
 const TIMED_OUT: ScheduledResult = { status: "failed", text: "The scheduled task timed out." };
 const NAVIGATION_RETRY_MS = 15_000;
 const NTFY_RETRY_MS = 15_000;
+const LEGACY_NTFY_MESSAGE_MAX_BYTES = 1000;
 
 type ActiveRun = {
   id: string; taskId: string; startedAt?: number; deadline: number;
@@ -54,7 +55,7 @@ type NtfyDelivery = {
   nextPart: number;
   attempts: number;
   nextAttemptAt: number;
-  schedule?: { taskId: string; runId: string; title: string; ordinal?: string };
+  schedule?: { taskId: string; runId: string; title: string; ordinal?: string; awaitingDecision?: boolean };
 };
 type State = { tasks: ScheduledTask[]; runs: ActiveRun[]; audit?: ScheduledAuditEvent[]; deliveries?: NtfyDelivery[] };
 
@@ -302,6 +303,7 @@ export function saveScheduledTask(
       }
       state.tasks.push(task);
     } else {
+      if (existing.url !== task.url) await detachKeptTaskTab(existing.id);
       state.tasks[index] = task;
       if (channelNames !== undefined || ("useDefaultNtfy" in input && input.useDefaultNtfy)) {
         cancelDeliveries(state, ({ schedule, push }) => schedule?.taskId === task.id &&
@@ -423,7 +425,7 @@ export function claimScheduledRun(
     return {
       id: run.id, deadline: run.deadline, url: tab.chatUrl, title: task.title, prompt: task.prompt,
       trigger: task.trigger, lastConditionMatched: task.lastConditionMatched, conversationId: task.conversationId,
-      notifyWhen: task.notifyWhen, notifyViaNtfy: taskNtfyDestinations(task).length > 0,
+      notifyWhen: task.notifyWhen, ntfyDestinations: taskNtfyDestinations(task),
     };
   });
 }
@@ -486,8 +488,10 @@ async function settle(state: State, run: ActiveRun, result?: ScheduledResult) {
     const finishedAt = Date.now();
     const condition = result?.condition;
     const triggered = !condition || condition === "matched";
+    const deferred = state.deliveries?.filter(item => item.schedule?.runId === run.id && item.schedule.awaitingDecision) ?? [];
+    const requestedChannels = run.requestedNtfyChannelIds ?? deferred.map(item => item.push.channelId);
     const decision = task.notifyWhen && result?.status === "completed"
-      ? result.notificationDecision ?? (run.requestedNtfyChannelIds?.length ? "send" : undefined)
+      ? result.notificationDecision ?? (requestedChannels.length ? "send" : undefined)
       : undefined;
     const actionable = triggered && (!task.notifyWhen || decision === "send");
     if (task.notifyWhen && result && triggered) {
@@ -499,7 +503,12 @@ async function settle(state: State, run: ActiveRun, result?: ScheduledResult) {
       if (condition === "matched") task.lastConditionMatchAt = finishedAt;
       audit(state, task, { action: "condition", runId: run.id, outcome: condition });
     }
-    if (result && actionable) enqueueScheduledResult(state, task, run.id, result, run.requestedNtfyChannelIds);
+    if (result && actionable) {
+      for (const item of deferred) delete item.schedule!.awaitingDecision;
+      enqueueScheduledResult(state, task, run.id, result, requestedChannels);
+    } else if (deferred.length) {
+      cancelDeliveries(state, delivery => delivery.schedule?.runId === run.id);
+    }
     const hasDelivery = state.deliveries?.some(delivery => delivery.schedule?.runId === run.id);
     const receipts = state.audit?.filter(event => event.runId === run.id && event.action === "alert" && event.method === "ntfy") ?? [];
     const ntfyAlert = receipts.some(receipt => receipt.outcome === "unavailable") ? "unavailable"
@@ -624,7 +633,7 @@ export async function sendNtfyNotification(
 ): Promise<MessageMap["sw:ntfy_send"]["response"]> {
   const source = notificationSource(sender);
   const message = formatNtfyMessage(push.message);
-  if (isSettingsPage(sender)) return publishNtfy({ ...push, message }, source);
+  if (!scheduledRunId && isSettingsPage(sender)) return publishNtfy({ ...push, message }, source);
 
   const schedule = scheduledRunId ? await serialized(async () => {
     const state = await loadState();
@@ -634,11 +643,27 @@ export async function sendNtfyNotification(
     if (!run || run.deadline <= Date.now() || !task || !ownsScheduledDocument(tab, sender)) {
       throw new Error("The scheduled task is no longer running on this page.");
     }
-    return { taskId: task.id, runId: run.id, title: task.title };
+    if (!taskNtfyDestinations(task).some(channel => channel.accountId === push.accountId && channel.channelId === push.channelId)) {
+      throw new Error("This ntfy channel is not selected for the scheduled task.");
+    }
+    const schedule = { taskId: task.id, runId: run.id, title: task.title };
+    if (!task.notifyWhen) return schedule;
+    // Keep explicit sends cancellable until the conditional run has a final decision.
+    if ((await getAccount())?.user.id !== push.accountId) throw new Error("The ntfy account is no longer signed in.");
+    const id = enqueueNtfy(state.deliveries ??= [], push, source, { ...schedule, awaitingDecision: true });
+    await saveState(state);
+    return { queued: true as const, id };
   }) : undefined;
+  if (schedule && "queued" in schedule) return schedule;
   let receipt: Awaited<ReturnType<typeof publishNtfy>> | undefined;
   let retryReason: string | undefined;
-  if (new TextEncoder().encode(message).length <= NTFY_MESSAGE_MAX_BYTES) {
+  const messageBytes = new TextEncoder().encode(message).length;
+  let directLimit = LEGACY_NTFY_MESSAGE_MAX_BYTES;
+  if (messageBytes > directLimit && messageBytes <= NTFY_MESSAGE_MAX_BYTES) {
+    const relay = await listNtfyChannels();
+    if (relay.accountId === push.accountId) directLimit = Math.min(relay.messageMaxBytes ?? directLimit, NTFY_MESSAGE_MAX_BYTES);
+  }
+  if (messageBytes <= directLimit) {
     receipt = await publishNtfy({ ...push, message }, source).catch(error => {
       const status = ntfyStatus(error);
       if (!retryNtfy(status) && status !== 413) throw error;
@@ -700,6 +725,7 @@ async function processNtfyDelivery(): Promise<boolean> {
     let next: NtfyDelivery | undefined;
     for (const delivery of state.deliveries ?? []) {
       if (delivery.schedule) {
+        if (delivery.schedule.awaitingDecision) continue;
         const group = `${delivery.schedule.runId}:${delivery.push.channelId}`;
         if (groups.has(group)) continue;
         groups.add(group);
@@ -726,7 +752,7 @@ async function processNtfyDelivery(): Promise<boolean> {
     if (!delivery.prepared && delivery.parts.length === 1) {
       const relay = await listNtfyChannels();
       if (relay.accountId !== delivery.push.accountId) throw new Error("Could not read the ntfy delivery limit.");
-      delivery.parts = splitNtfyMessage(delivery.parts[0], Math.min(relay.messageMaxBytes ?? 1000, NTFY_MESSAGE_MAX_BYTES));
+      delivery.parts = splitNtfyMessage(delivery.parts[0], Math.min(relay.messageMaxBytes ?? LEGACY_NTFY_MESSAGE_MAX_BYTES, NTFY_MESSAGE_MAX_BYTES));
       // The user can remove a task or channel while the relay settings are loading.
       if (!await serialized(async () => (await loadState()).deliveries?.some(item => item.id === delivery.id))) return true;
     }

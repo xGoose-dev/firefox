@@ -11,8 +11,13 @@ type KeptTabs = Record<string, KeptTab>;
 type ReadyTab = { tabId: number; url: string };
 export type ScheduledTabLocation = { windowId: number; groupId?: number };
 
+async function canGroupTabs(): Promise<boolean> {
+  return !!chrome.tabGroups && !!chrome.tabs.group && !!chrome.windows &&
+    await chrome.permissions.contains({ permissions: ["tabGroups"] });
+}
+
 export async function scheduledTabLocation(preferredWindowId: number): Promise<ScheduledTabLocation> {
-  if (!chrome.tabGroups || !chrome.windows) return { windowId: preferredWindowId };
+  if (!await canGroupTabs()) return { windowId: preferredWindowId };
   const [groups, windows] = await Promise.all([
     chrome.tabGroups.query({ title: TASK_GROUP_NAME }),
     chrome.windows.getAll({ windowTypes: ["normal"] }),
@@ -24,7 +29,7 @@ export async function scheduledTabLocation(preferredWindowId: number): Promise<S
 }
 
 export async function groupScheduledTab(tabId: number): Promise<void> {
-  if (!chrome.tabGroups || !chrome.tabs.group || !chrome.windows) return;
+  if (!await canGroupTabs()) return;
   const tab = await chrome.tabs.get(tabId);
   if (tab.pinned) return;
   const { windowId, groupId } = await scheduledTabLocation(tab.windowId);
@@ -92,6 +97,17 @@ async function restoreDiscardable(tabId: number, entries: KeptTabs) {
   const other = Object.values(entries).find(entry => entry.tabId === tabId);
   if (other) other.restoreAutoDiscardable = true;
   else await chrome.tabs.update(tabId, { autoDiscardable: true }).catch(() => {});
+}
+
+// A URL edit starts a new page binding. Leave the previous page open, but
+// never consider its redirect or staging URL a match for the edited task.
+export async function detachKeptTaskTab(taskId: string): Promise<void> {
+  const entries = await keptTabs();
+  const entry = entries[taskId];
+  if (!entry) return;
+  delete entries[taskId];
+  if (entry.restoreAutoDiscardable) await restoreDiscardable(entry.tabId, entries);
+  await saveKeptTabs(entries);
 }
 
 export async function reconcileKeptTaskTabs(tasks: TaskPage[], claimedTabs: ReadonlySet<number>) {

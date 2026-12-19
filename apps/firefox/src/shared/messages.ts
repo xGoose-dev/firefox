@@ -101,7 +101,7 @@ export type MessageMap = {
   "sw:consent_set": { request: {hosted:boolean;byok:boolean}; response: {hosted:boolean;byok:boolean} };
 
   "sw:reconcile_skills": { request: void; response: void };
-  "sw:session": { request: { op: "list" | "get" | "save" | "delete" | "event" | "events"; id?: string; value?: any }; response: any };
+  "sw:session": { request: { op: "list" | "get" | "save" | "delete" | "is_deleted" | "event" | "events"; id?: string; value?: any }; response: any };
   "sw:page_exec": { request: { code: string; args?: unknown[]; timeoutMs?: number; execId: string }; response: any };
   "sw:page_abort": { request: { execId: string }; response: void };
 

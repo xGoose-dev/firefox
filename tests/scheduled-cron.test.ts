@@ -30,5 +30,6 @@ test("uses an Agent time-zone override only when the user names a time zone", ()
   assert.equal(scheduledTimeZoneOverride("Every day at 3 pm, UTC+05:30", "Asia/Kolkata"), "+05:30");
   assert.equal(scheduledTimeZoneOverride("At 2 pm UTC−8", "America/Chicago"), "-08:00");
   assert.equal(scheduledTimeZoneOverride("把任务改成浏览器本地时间", "Asia/Shanghai"), Intl.DateTimeFormat().resolvedOptions().timeZone);
+  assert.equal(scheduledTimeZoneOverride("每天到 https://example.com/，北京时间 9 点提醒", "Asia/Shanghai"), "Asia/Shanghai");
   assert.equal(scheduledTimeZoneOverride("Read https://example.com/Asia/Shanghai at 2 pm", "Asia/Shanghai"), undefined);
 });

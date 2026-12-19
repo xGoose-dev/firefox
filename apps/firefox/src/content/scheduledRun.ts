@@ -64,7 +64,7 @@ export async function executeScheduledTask(run: ScheduledRun, signal: AbortSigna
 
 export function scheduledAgentPrompt(run: ScheduledRun): string {
   const sections = [run.prompt];
-  if (run.notifyViaNtfy) sections.push(`The answer may be delivered through ntfy. ${NTFY_MARKDOWN_GUIDANCE}`);
+  if (run.ntfyDestinations?.length) sections.push(`The answer may be delivered through ntfy. ${NTFY_MARKDOWN_GUIDANCE}`);
   if (run.notifyWhen) sections.push(`Notification condition: ${run.notifyWhen}`);
   return sections.join("\n\n");
 }

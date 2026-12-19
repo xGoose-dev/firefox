@@ -72,6 +72,7 @@ export function mountScheduledTasks() {
   }
 
   async function loadNtfyChannels(selected: ScheduledNtfyDestination[]) {
+    if (ntfyEnabled.disabled) return;
     const version = ++channelVersion;
     channelChoices = selected;
     ntfySelect.replaceChildren(...selected.map(({ channelName }) => {
@@ -98,7 +99,9 @@ export function mountScheduledTasks() {
     }));
   }
 
-  function edit(task?: ScheduledTask) {
+  async function edit(task?: ScheduledTask) {
+    const platform = await chrome.runtime.getPlatformInfo().catch(() => null);
+    const supportsNtfy = !!platform && platform.os !== "android";
     editing = task?.id;
     editedNtfyChannels = task ? taskNtfyDestinations(task) : [];
     form.reset();
@@ -106,10 +109,13 @@ export function mountScheduledTasks() {
     control("selector").value = task?.trigger?.selector ?? "";
     editingExpression = !!task?.trigger?.expression && !task.trigger.code;
     control("expression").value = task?.trigger?.code ?? task?.trigger?.expression ?? "";
-    control("action").value = task?.trigger?.action ?? "notify";
+    const notify = control("action").querySelector<HTMLOptionElement>('option[value="notify"]')!;
+    notify.disabled = notify.hidden = !supportsNtfy;
+    control("action").value = supportsNtfy ? task?.trigger?.action ?? "notify" : "agent";
     control("notifyWhen").value = task?.notifyWhen ?? "";
     updateTaskType();
-    ntfyEnabled.checked = !task || editedNtfyChannels.length > 0;
+    ntfyEnabled.closest("label")!.hidden = ntfyEnabled.disabled = !supportsNtfy;
+    ntfyEnabled.checked = supportsNtfy && (!task || editedNtfyChannels.length > 0);
     updateNtfyChoice();
     void loadNtfyChannels(editedNtfyChannels);
     control("taskTitle").value = task?.title ?? "";
@@ -252,6 +258,11 @@ export function mountScheduledTasks() {
     flagStatus.textContent = "";
     flag.disabled = true;
     try {
+      if (enabled) {
+        // Request during the click. The scheduler also works without tab groups.
+        try { await chrome.permissions.request({ permissions: ["tabGroups"] }); }
+        catch { /* Some Firefox platforms do not implement tab groups. */ }
+      }
       await send("sw:scheduled_flag", { enabled });
     } catch (error) {
       report(error);

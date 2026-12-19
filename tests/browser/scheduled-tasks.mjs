@@ -121,13 +121,57 @@ try {
   assert.ok(initialChat?.id);
   assert.equal(requests.length, 2);
   assert.ok(!requests[0].tools.some(tool => tool.function.name === "list_scheduled_tasks"));
+  const list = () => send("sw:scheduled_list", null);
+  const hasGroups = () => driver.executeAsyncScript(`
+    const done = arguments[0];
+    browser.permissions.contains({ permissions: ["tabGroups"] }).then(done);
+  `);
+  assert.equal(await hasGroups(), false);
+  assert.match((await send("sw:scheduled_save", {})).__error, /Enable scheduled tasks/);
+  // The first run must still work when grouping is unavailable.
+  await driver.executeScript(`
+    const request = browser.permissions.request;
+    browser.permissions.request = async () => { browser.permissions.request = request; return false; };
+  `);
+  await flag.click();
+  await driver.wait(async () => (await list()).enabled, 5_000);
+  assert.equal(await hasGroups(), false);
+
+  // Simulate Android in the options page and save a conditional task through its form.
+  await driver.executeScript(`
+    const platform = browser.runtime.getPlatformInfo;
+    browser.runtime.getPlatformInfo = async () => { browser.runtime.getPlatformInfo = platform; return { os: "android" }; };
+    document.querySelector("#addScheduledTask").click();
+  `);
+  await driver.wait(() => driver.executeScript("return !document.querySelector('#scheduledTaskForm').hidden"), 5_000);
+  const mobile = await driver.executeScript(`
+    const form = document.querySelector("#scheduledTaskForm");
+    const controls = form.elements;
+    controls.taskType.value = "javascript";
+    controls.taskType.dispatchEvent(new Event("change"));
+    controls.taskTitle.value = "Android fixture";
+    controls.url.value = arguments[0];
+    controls.expression.value = "return true;";
+    controls.prompt.value = "Check this page";
+    controls.cron.value = "0 9 * * *";
+    controls.enabled.checked = false;
+    const ntfy = document.querySelector("#scheduledTaskNtfyEnabled");
+    const state = [ntfy.disabled, ntfy.closest("label").hidden, ntfy.checked, controls.action.value, controls.notifyOnCompletion.checked];
+    form.requestSubmit();
+    return state;
+  `, articleUrl);
+  assert.deepEqual(mobile, [true, true, false, "agent", true]);
+  const android = await driver.wait(async () => (await list()).tasks.find(task => task.title === "Android fixture"), 5_000);
+  assert.equal(android.trigger.action, "agent");
+  assert.deepEqual(android.ntfyChannels, []);
+  assert.equal(android.notifyOnCompletion, true);
+  assert.equal((await send("sw:scheduled_delete", { id: android.id })).deleted, true);
+
   const live = nextMinute(4_000);
   const fields = {
     title: "Firefox fixture", url: base + "/article",
     prompt: "Read today's scheduled Firefox evidence.", cron: live.cron, timezone: "UTC", missedRunPolicy: "skip", keepTabOpen: true,
   };
-  assert.match((await send("sw:scheduled_save", fields)).__error, /Enable scheduled tasks/);
-  assert.equal(await send("sw:scheduled_flag", { enabled: true }), null);
   const task = await send("sw:scheduled_save", fields);
   assert.ok(task.id, JSON.stringify(task));
   assert.equal(task.nextRunAt, live.at);
@@ -136,7 +180,6 @@ try {
     Promise.all([browser.storage.local.get("xgoose.scheduledTasks"), browser.storage.session.get("xgoose.scheduledRunTab"), browser.alarms.getAll(), browser.tabs.query({})])
       .then(([state, binding, alarms, tabs]) => done({ now: Date.now(), state, binding, alarms, tabs: tabs.map(t => ({id:t.id, url:t.url, status:t.status})) }));
   `);
-  const list = () => send("sw:scheduled_list", null);
   // Read local storage from the settings tab. Polling the event page directly
   // would keep it awake while Firefox waits for the alarm.
   const waitForRun = (id, previousId) => driver.wait(async () => {
@@ -171,6 +214,18 @@ try {
   assert.ok((await driver.getAllWindowHandles()).includes(articleHandle));
   const { audit, tasks: [ran] } = await list();
   assert.ok(audit.some(event => event.action === "finished" && event.method === "chat"));
+
+  // Re-enable from a real user gesture. Firefox can now grant tabGroups.
+  await flag.click();
+  await driver.wait(async () => !(await list()).enabled && await flag.isEnabled(), 5_000);
+  await flag.click();
+  await driver.wait(async () => (await list()).enabled && await hasGroups(), 5_000);
+  const taskGroups = () => driver.executeAsyncScript(`
+    const [done] = arguments;
+    Promise.all([browser.tabGroups.query({ title: "xgoose" }), browser.tabs.query({})]).then(([groups, tabs]) =>
+      done(groups.map(group => tabs.filter(tab => tab.groupId === group.id).map(tab => tab.url).sort())));
+  `);
+  await driver.wait(async () => (await taskGroups()).flat().includes(articleUrl), 10_000);
 
   const setTrigger = async trigger => {
     const saved = await send("sw:scheduled_save", { id: task.id, patch: { trigger } });
@@ -261,12 +316,7 @@ try {
     throw error;
   });
   assert.deepEqual((await list()).runningTaskIds.toSorted(), catchUp.toSorted());
-  const groups = await driver.executeAsyncScript(`
-    const [done] = arguments;
-    Promise.all([browser.tabGroups.query({ title: "xgoose" }), browser.tabs.query({})]).then(([groups, tabs]) =>
-      done(groups.map(group => tabs.filter(tab => tab.groupId === group.id).map(tab => tab.url).sort())));
-  `);
-  assert.deepEqual(groups, [[base + "/article/first", base + "/article/second"]]);
+  assert.deepEqual(await taskGroups(), [[base + "/article/first", base + "/article/second"]]);
   heldReply.resolve();
   heldReply = undefined;
   for (const id of catchUp) {

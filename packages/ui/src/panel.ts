@@ -164,7 +164,7 @@ export type Panel = {
     cb: (action: { label: string; prompt: string; js?: string }, trusted: boolean) => void,
   ): void;
   setApiKeyMissing(missing: boolean, openSettings: () => void): void;
-  clear(): void;
+  clear(keepAttachments?: boolean): void;
 
   addUserMessage(text: string, images?: ImageAttachment[]): HTMLElement;
   addAssistantBubble(): AssistantBubbleHandle;
@@ -227,7 +227,7 @@ export type Panel = {
   onTodoToggle(cb: (id: string, nextStatus: TodoUiStatus) => void): void;
   /** Fires when the user clicks "Clear all" in the Todos panel header. */
   onTodoClear(cb: () => void): void;
-  onLoadConversation(cb: (id: string) => void): void;
+  onLoadConversation(cb: (id: string, source?: HistoryItem["source"]) => void): void;
   onDeleteConversation(cb: (id: string) => void): void;
   onExportConversation(cb: (id: string) => void): void;
   onReplyPost(
@@ -411,7 +411,7 @@ export function createPanel(opts: CreatePanelOpts = {}): Panel {
     todos: null as null | (() => void),
     todoToggle: null as null | ((id: string, nextStatus: TodoUiStatus) => void),
     todoClear: null as null | (() => void),
-    loadConvo: null as null | ((id: string) => void),
+    loadConvo: null as null | ((id: string, source?: HistoryItem["source"]) => void),
     deleteConvo: null as null | ((id: string) => void),
     exportConvo: null as null | ((id: string) => void),
     open: null as null | (() => void),
@@ -1087,7 +1087,7 @@ export function createPanel(opts: CreatePanelOpts = {}): Panel {
     const row = target.closest(".history-item") as HTMLElement | null;
     if (row?.dataset.id) {
       historyEl.classList.remove("open");
-      handlers.loadConvo?.(row.dataset.id);
+      handlers.loadConvo?.(row.dataset.id, row.dataset.source === "mcp" ? "mcp" : undefined);
     }
   });
 
@@ -1654,9 +1654,9 @@ export function createPanel(opts: CreatePanelOpts = {}): Panel {
       msgs.appendChild(wrap);
     },
 
-    clear() {
+    clear(keepAttachments = false) {
       closeShareSheet();
-      imageGeneration++;pendingImages=[];renderImages();imageError.hidden=true;
+      if (!keepAttachments) {imageGeneration++;pendingImages=[];renderImages();imageError.hidden=true;}
       msgs.innerHTML = "";
       statusEl.textContent = "";
       metricsEl.classList.remove("active");
@@ -1962,6 +1962,7 @@ function makeHistoryRow(item: HistoryItem): HTMLElement {
   const row = document.createElement("div");
   row.className = "history-item" + (item.current ? " current" : "");
   row.dataset.id = item.id;
+  if (item.source) row.dataset.source = item.source;
   const body = document.createElement("div");
   body.className = "history-item-body";
   const title = document.createElement("div");

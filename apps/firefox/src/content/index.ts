@@ -287,14 +287,34 @@ async function bootstrap(): Promise<void> {
   let running = false;
   let runSettled: Promise<void> = Promise.resolve();
   let resolveRunSettled: (() => void) | undefined;
-  async function stopBeforeConversationSwitch() {
+  // A user can submit again while a previous turn is stopping or history is loading.
+  // Keep those prompts queued until the last requested conversation is ready.
+  let switchingChat: Promise<void> | undefined;
+  function switchChat(apply: () => void | Promise<void>) {
     conversationEpoch++;
     pendingScheduledTurn?.controller.abort(new Error("The chat changed before the scheduled task finished."));
     queuedMessages.length = 0;
     panel.setQueuedMessages([]);
     panel.setSending(false);
     panel.setLoadingStatus(null);
-    if (running) { abortController?.abort(new Error("user_abort")); await runSettled; }
+    if (running) abortController?.abort(new Error("user_abort"));
+    const next: Promise<void> = Promise.all([switchingChat, runSettled]).then(async () => {
+      await peers.reset();
+      await apply();
+    }).catch(error => {
+      if (switchingChat !== next) return;
+      // Never send a prompt meant for a different conversation to the old one.
+      queuedMessages.length = 0;
+      panel.setQueuedMessages([]);
+      panel.addErrorMessage(`Error: ${describeTurnError(error)}`);
+    }).finally(() => {
+      if (switchingChat !== next) return;
+      switchingChat = undefined;
+      if (queuedMessages.length) void processQueue();
+      peers.kick();
+    });
+    switchingChat = next;
+    return next;
   }
   // Claude-Code-style prompt queue. Anything the user types while a turn is
   // in flight is parked here and drained automatically once the current
@@ -311,7 +331,7 @@ async function bootstrap(): Promise<void> {
   const peers = new PagePeers({
     sessionId: () => currentConvoId ?? peerSessionId,
     model: () => {const s = {...getSettings(), ...peerModel}; return {provider:s.provider, model:s.model, thinking:s.thinking};},
-    busy: () => running || agentLoopActive,
+    busy: () => running || agentLoopActive || !!switchingChat,
     deferTasks: () => !!waitingSchedule,
     lock: () => {agentLoopActive = true;},
     unlock: () => {agentLoopActive = false; if (queuedMessages.length) void processQueue();},
@@ -504,7 +524,7 @@ async function bootstrap(): Promise<void> {
     if(document.visibilityState==="hidden")saveCheckpoint();
   });
 
-  function clearConversationState() {
+  function clearConversationState(keepAttachments = false) {
     peerSessionId = newConversationId();
     peerModel = undefined;
     currentConvoId = null;
@@ -515,18 +535,17 @@ async function bootstrap(): Promise<void> {
     clearStoredResults();
     conversationUsage = { ...EMPTY_USAGE };
     clearTodos();
-    panel.clear();
+    panel.clear(keepAttachments);
     panel.setStatus("");
     panel.setUsage(conversationUsage);
   }
 
-  panel.onNew(async () => {
-    await stopBeforeConversationSwitch();
-    await peers.reset();
+  panel.onNew(() => switchChat(() => {
     snapshotInFlightToMessages();
     persistCurrentConvo();
-    clearConversationState();
-  });
+    // The New button already cleared attachments synchronously.
+    clearConversationState(true);
+  }));
 
   panel.onStop(() => {
     pendingScheduledTurn?.controller.abort(new Error("The scheduled task was stopped."));
@@ -630,25 +649,32 @@ async function bootstrap(): Promise<void> {
     panel.setUsage(conversationUsage);
   }
 
-  panel.onLoadConversation(async (id) => {
-    const external=await getConversation(id);
-    if(external?.source==="mcp"){await externalHistory(external,false,panel);return;}
+  panel.onLoadConversation((id, source) => {
+    // MCP history opens as a read-only overlay without switching the chat.
+    if (source === "mcp") {
+      return getConversation(id).then(external => {
+        if (external?.source === "mcp") return externalHistory(external, false, panel);
+      });
+    }
     if (pendingScheduledTurn && id === currentConvoId) return;
-    await stopBeforeConversationSwitch();
-    await peers.reset(); peerModel = undefined;
-    snapshotInFlightToMessages();
-    persistCurrentConvo();
-    const convo = await getConversation(id);
-    if (!convo) return;
-    loadConversationState(convo);
+    return switchChat(async () => {
+      peerModel = undefined;
+      snapshotInFlightToMessages();
+      persistCurrentConvo();
+      const convo = await getConversation(id);
+      if (!convo) throw new Error("Conversation not found.");
+      loadConversationState(convo);
+    });
   });
   panel.onDeleteConversation(async (id) => {
-    if (id === currentConvoId) {
-      await stopBeforeConversationSwitch();
-      await peers.reset();
+    if (id === currentConvoId || switchingChat) {
+      await switchChat(async () => {
+        await deleteConversation(id);
+        if (id === currentConvoId) clearConversationState();
+      });
+    } else {
+      await deleteConversation(id);
     }
-    await deleteConversation(id);
-    if (id === currentConvoId) clearConversationState();
     await refreshHistory();
   });
 
@@ -1246,7 +1272,7 @@ async function bootstrap(): Promise<void> {
   // turns. `agentLoopActive` covers the brief gap *between* runAgentTurn
   // calls, so a second onSend can't accidentally start a parallel loop.
   async function processQueue(initial?: PendingPrompt): Promise<void> {
-    if (agentLoopActive || waitingSchedule) {
+    if (agentLoopActive || waitingSchedule || switchingChat) {
       if (initial?.text.trim()) {
         queuedMessages.push(initial);
         panel.setQueuedMessages(queuedMessages.map(queueLabel));
@@ -1260,7 +1286,7 @@ async function bootstrap(): Promise<void> {
       }
       // Keep waiting prompts in the shared queue so Stop and conversation
       // switches can discard every item that has not started yet.
-      while (queuedMessages.length > 0) {
+      while (!switchingChat && queuedMessages.length > 0) {
         const item = queuedMessages.shift()!;
         panel.setQueuedMessages(queuedMessages.map(queueLabel));
         await runAgentTurn(item.text, { hidden: false, images: item.images, fromUser: item.fromUser });
@@ -1343,7 +1369,7 @@ async function bootstrap(): Promise<void> {
       const scheduled: ScheduledChatTurn = { ...run, signal };
       const result = await executeScheduledTask(run, signal, async () => {
         // Wait for the user's turn without switching conversations.
-        while (running || agentLoopActive || peers.waiting) {
+        while (running || agentLoopActive || peers.waiting || switchingChat) {
           signal.throwIfAborted();
           await new Promise(resolve => setTimeout(resolve, 250));
         }
@@ -1396,7 +1422,7 @@ async function bootstrap(): Promise<void> {
     "cs:scheduled_ping": ({ url }) => !isAgentPage() && matchesTaskPage(url, location.href)
       ? { conversationId: currentConvoId, documentId: scheduledDocumentId } : null,
     "cs:scheduled_start": ({ id, url }) => {
-      if (isAgentPage() || !matchesTaskPage(url, location.href)) return false;
+      if (isAgentPage() || switchingChat || !matchesTaskPage(url, location.href)) return false;
       if (pendingScheduledTurn) return pendingScheduledTurn.id === id;
       const controller = new AbortController();
       pendingScheduledTurn = { id, controller };

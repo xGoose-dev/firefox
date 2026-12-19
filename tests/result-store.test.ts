@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {boundedModelText, clearStoredResults, resultBudgetBytes, setResultBudget, storeResult, ToolResultStore} from '../packages/core/src/resultStore.ts';
+import {createResultTransformTool} from '../packages/core/src/tools/resultTransform.ts';
 import {createResultQueryTool} from '../packages/core/src/tools/resultQuery.ts';
 
 const posts = Array.from({length: 400}, (_, i) => ({post_number: i + 1, username: `u${i}`, text: `${i % 7 ? 'other' : 'Uber Eats 改 payment'} ${'x'.repeat(400)}`}));
@@ -64,4 +65,18 @@ test('js_exec handles also point at the page-side result store', () => {
   const value = {posts};
   const out = JSON.parse(boundedModelText(value, JSON.stringify(value), {id: 'exec-1', pageHandle: true}));
   assert.match(out.next, /xgoose\.results\["exec-1"\]/);
+});
+
+test('result_transform keeps JMESPath errors and suggests working expressions for nullable fields', () => {
+  const results = new ToolResultStore();
+  const items = [{title: 'coffee', tags: ['sale', 5, null, 'new']}, {title: null, tags: null}, {}];
+  results.add({resultId: 'catalog', toolName: 'skill_call', value: {items}, isError: false});
+  const run = (expression: string) => createResultTransformTool().definition.execute({sources: {data: 'catalog'}, expression}, {results});
+  assert.throws(() => run("coalesce(data.title, '')"), /Unknown function: coalesce.*not_null.*contains/);
+  assert.throws(() => run("data.items[?contains(title, 'coffee')]"), /Invalid type: contains.*not_null/);
+  assert.throws(() => run("data.items[].join(', ', tags)"), /Invalid type: join.*type\(@\)/);
+  assert.throws(() => run('data.items[?title == `coffee`]'), /JSON literal.*single quotes/);
+  assert.deepEqual(run("data.items[?contains(not_null(title, ''), 'coffee')].title"), ['coffee']);
+  assert.deepEqual(run("data.items[].join(', ', not_null(tags[?type(@) == 'string'], `[]`))"), ['sale, new', '', '']);
+  assert.equal(run('data.items[1].title'), null);
 });

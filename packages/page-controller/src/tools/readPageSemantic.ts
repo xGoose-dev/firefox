@@ -6,6 +6,7 @@ import {
   renderText,
   type DomSnapshot,
 } from "@xgoose/dom-snapshot";
+import { readRoot, readSelector } from "./readRoot";
 
 const MAX_WAIT_FOR_STABLE_MS = 1500;
 
@@ -36,12 +37,7 @@ export function createReadPageSemanticTool(): XgooseBuiltTool {
         .describe(
           "text=indented YAML-ish accessibility snapshot (token-efficient, best default); json=structured {rootIds,nodes} map (use when you need to programmatically pick a child).",
         ),
-      selector: z
-        .string()
-        .optional()
-        .describe(
-          'CSS selector for the subtree to dehydrate. Defaults to "body". Pass tighter selectors ("#search", "main") on large pages.',
-        ),
+      selector: readSelector,
       includeHidden: z
         .boolean()
         .optional()
@@ -101,10 +97,6 @@ export function createReadPageSemanticTool(): XgooseBuiltTool {
     }) => {
       const outFormat = format ?? "text";
       const max = maxBytes ?? resultBudgetBytes();
-      const sel = selector ?? "body";
-
-      const root = document.querySelector(sel);
-      if (!root) throw new Error(`No element matched selector: ${sel}`);
 
       if (waitForStableMs && waitForStableMs > 0) {
         await awaitDomQuiet({
@@ -113,6 +105,7 @@ export function createReadPageSemanticTool(): XgooseBuiltTool {
         });
       }
 
+      const root = readRoot(selector);
       const snapshot: DomSnapshot = buildDomSnapshot(root, {
         includeHidden,
         scopeToModal,

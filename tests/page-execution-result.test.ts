@@ -15,3 +15,24 @@ test('page execution reports an absent browser result without confusing it with 
   result={ok:true,result:null};assert.equal((await execute()).result,null);
   result={ok:false,error:'Original page error'};assert.equal((await execute()).error,'Original page error');
 });
+
+test('page executions distinguish deadlines from explicit cancellations and release the job', async () => {
+  const page:any = vm.createContext({AbortController, setTimeout, clearTimeout});
+  const execute = async ({js}:any) => [{documentId:'live-document',result:await vm.runInContext(js[0].code,page)}];
+  const context:any = {chrome:{userScripts:{execute}}};
+  vm.runInNewContext(bundle.outputFiles[0].text,context);
+  const run = (timeoutMs:number) => context.module.executePage({tab:{id:1},documentId:'live-document'},{
+    execId:'wait', timeoutMs, code:'return new Promise(() => {});',
+  });
+  const expired = await run(100);
+  assert.equal(expired.ok,false);
+  assert.equal(expired.code,'timeout');
+  assert.match(expired.error,/timed out after 100ms/);
+  assert.equal(page.__xgooseExecutions.size,0);
+  const pending = run(30000);
+  page.__xgooseExecutions.get('wait').abort();
+  const stopped = await pending;
+  assert.equal(stopped.ok,false);
+  assert.equal(stopped.code,'cancelled');
+  assert.equal(page.__xgooseExecutions.size,0);
+});

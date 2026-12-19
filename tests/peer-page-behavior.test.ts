@@ -1,3 +1,4 @@
+import {buildSystemPrompt} from '../packages/core/src/systemPrompt';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -230,4 +231,10 @@ test('normal and private pages can assign work and return results in both direct
     assert.equal(result.messages[0].text,'Peer evidence');assert.equal(result.waiting,false);
     assert.equal((await f.call({op:'tabs'})).tabs.length,2);
   }
+});
+
+test('the built-in agent delegates website access to tab peers', () => {
+  const prompt = buildSystemPrompt(null, {agentPage:true, dynamicJavaScript:false, customSkills:true});
+  assert.match(prompt, /spawn_agent/);
+  assert.doesNotMatch(prompt, /js_exec|read_page|skill_call/);
 });

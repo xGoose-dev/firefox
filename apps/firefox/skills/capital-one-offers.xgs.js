@@ -1,7 +1,7 @@
 // ==XGooseSkill==
 // @name        capital-one-offers
 // @namespace   c1o
-// @version     0.1.2
+// @version     0.1.3
 // @description Capital One Shopping (web) + Capital One Offers (miles) feed scraper. Same-origin against capitaloneshopping.com / capitaloneoffers.com. Lifted from uscardforum #493086 / Capital-One-Offers-Ultimate-API-Scraper v45.1.
 // @match       *://capitaloneshopping.com/*
 // @match       *://*.capitaloneshopping.com/*
@@ -335,8 +335,12 @@ export default defineSkill({
     handler: async (params) => getMerchantOffers(params),
   }),
   listAllOffers: fn({
-    summary: "Read Capital One Shopping offer pages for a US state and ZIP, with feed coverage and available exclusions.",
+    summary: "Read US Shopping feed coverage and offers[] with merchant, reward, rewardKind (percent/cash/miles/unknown), rewardAmount (number or null) and exclusions (string or null).",
     input: z.object({...locationFields, pages}),
+    examples: [{
+      args:{state:"IL",zipcode:"60601",pages:1},
+      note:"For result_transform, bind feed to the skill_call Result ID. Filter with feed.offers[?contains(exclusions || '', 'gift')].{merchant:merchant,reward:reward}. For a js_exec envelope use feed.result.offers.",
+    }],
     handler: async (params) => listAllOffers(params),
   }),
   listMilesOffers: fn({

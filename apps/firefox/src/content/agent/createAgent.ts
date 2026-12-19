@@ -51,6 +51,7 @@ function getFetchImpl(): ReturnType<typeof createChromeProviderFetch> {
 export async function createAgent(opts: {
   settings: Settings;
   reminder?: string | null;
+  scriptsEnabled: boolean;
   notificationRunId?:string;
   notificationTabId?:number;
   peerTools?: XgooseBuiltTool[];
@@ -65,7 +66,7 @@ export async function createAgent(opts: {
   ]);
   const tools = [
     ...buildCoreTools({ memory: chromeMemoryPort, origin: chromeOriginPort }),
-    ...(isAgentPage() ? [] : buildLegacyTools()),
+    ...(isAgentPage() ? [] : buildLegacyTools().filter(tool => opts.scriptsEnabled || tool.name !== "js_exec")),
     ...(opts.peerTools ?? []),
     createSearchTool(searchAccountId),
     ...(ntfy ? createNtfyTool(ntfy) : []),
@@ -87,6 +88,7 @@ export async function createAgent(opts: {
     },
     tools,
     reminder: opts.reminder,
+    capabilities: {dynamicJavaScript: opts.scriptsEnabled, customSkills: true, agentPage: isAgentPage()},
     shouldYield: opts.shouldYield,
   });
 }

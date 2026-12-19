@@ -18,7 +18,7 @@ export function mountUserScriptsGuide(onPermissionChange:()=>void) {
   banner.hidden=hidden||!!root.querySelector('[data-user-scripts-guide="inline"]');
  }
  function setBuiltinSite(value:boolean){builtinSite=value;render();}
- async function check(){try{const state=await send('sw:user_scripts_status',undefined);const before=enabled;enabled=state.enabled;render();if(before!==enabled)track(enabled?'permission_enabled':'permission_blocked',{page:'chat',reason:enabled?'enabled':'permission'});if(before!==undefined&&before!==enabled)onPermissionChange();return enabled;}catch{return true;}}
+ async function check(){try{const state=await send('sw:user_scripts_status',undefined);const before=enabled;enabled=state.enabled;render();if(before!==enabled)track(enabled?'permission_enabled':'permission_blocked',{page:'chat',reason:enabled?'enabled':'permission'});if(before!==undefined&&before!==enabled)onPermissionChange();return enabled;}catch{return false;}}
  root.addEventListener('click',event=>{const anchor=(event.target as Element)?.closest?.('a');if(!anchor||![detailsUrl,guideUrl].includes(anchor.getAttribute('href')??''))return;event.preventDefault();event.stopPropagation();track('permission_settings_opened',{page:'chat'});void send('sw:open_user_scripts_setup',{guide:anchor.getAttribute('href')===guideUrl}).catch(()=>{render();});});
  new MutationObserver(()=>{
   if(enabled!==false||!permissionNeeded){render();return;}

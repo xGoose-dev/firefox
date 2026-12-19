@@ -1,4 +1,5 @@
-// Change only Firefox release versions, preserving shared package versions.
+// Refresh bundled skills and change Firefox release versions.
+import {execFileSync} from 'node:child_process';
 import {readFile,writeFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
@@ -9,6 +10,7 @@ if(!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version??'')||version==='0
 const root=fileURLToPath(new URL('../',import.meta.url));
 const files=['package.json','apps/firefox/package.json','apps/firefox/static/manifest.json','package-lock.json'];
 const docs=await Promise.all(files.map(async file=>[file,JSON.parse(await readFile(resolve(root,file),'utf8'))]));
+execFileSync('python3',[resolve(root,'scripts/sync-builtin-skills.py'),'--upstream',root],{stdio:'inherit'});
 for(const [file,doc] of docs){
   doc.version=version;
   if(file==='package-lock.json'){

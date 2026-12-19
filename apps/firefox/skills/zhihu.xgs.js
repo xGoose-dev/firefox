@@ -1,7 +1,7 @@
 // ==XGooseSkill==
 // @name        zhihu
 // @namespace   zhihu
-// @version     0.2.2
+// @version     0.2.3
 // @description 知乎 (zhihu.com) Q&A + article reader. Browser-session API and loaded-page reader — search, questions/answers/articles/comments, hot searches, users and images. Reply to the user in Chinese (中文).
 // @match       *://www.zhihu.com/*
 // @match       *://zhuanlan.zhihu.com/*
@@ -152,16 +152,10 @@ function toAnswerFromInitialData(r) {
   };
 }
 __name(toAnswerFromInitialData, "toAnswerFromInitialData");
-async function search(params) {
-  if (!params || typeof params.query !== "string") {
-    throw new Error("zhihu.search: pass { query: string, type?, offset?, limit? }");
-  }
-  const type = params.type ?? "general";
-  const offset = Math.max(0, params.offset ?? 0);
-  const limit = Math.min(20, Math.max(1, params.limit ?? 10));
+async function search({ query, type = "general", offset = 0, limit = 10 }) {
   const sp = new URLSearchParams({
     t: type,
-    q: params.query,
+    q: query,
     correction: "1",
     offset: String(offset),
     limit: String(limit)
@@ -169,7 +163,7 @@ async function search(params) {
   const url = `https://www.zhihu.com/api/v4/search_v3?${sp}`;
   const json = await fetchJson(url);
   const out = [];
-  for (const row of json.data ?? []) {
+  for (const row of json.data) {
     const o = row?.object;
     if (!o || !o.type) continue;
     out.push(toSearchHit(o));
@@ -537,9 +531,15 @@ export default defineSkill({
     handler: async (params) => getQuestion(params),
   }),
   search: fn({
-    summary: "★ main entry — universal search across answers/articles/questions/users/topics/columns.",
-    input: z.any().optional(),
-    handler: async (params) => search(params),
+    summary: "用 query 搜索知乎，返回结果数组。type 可选，默认 general 综合搜索。",
+    input: z.object({
+      query: z.string().trim().min(1),
+      type: z.string().min(1).optional().describe("搜索类别，例如 answer、article、question、people、topic 或 column"),
+      offset: z.number().int().nonnegative().optional(),
+      limit: z.number().int().min(1).max(20).optional(),
+    }),
+    examples: [{args:{query:"天文摄影"}}, {args:{query:"天文摄影",type:"article",offset:10,limit:10}}],
+    handler: search,
   }),
 });
 

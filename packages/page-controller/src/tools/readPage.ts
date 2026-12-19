@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { defineTool, resultBudgetBytes, type XgooseBuiltTool } from "@xgoose/core";
-
+import { readRoot, readSelector } from "./readRoot";
 
 function truncate(s: string, n: number): string {
   if (s.length <= n) return s;
@@ -66,13 +66,7 @@ export function createReadPageTool(): XgooseBuiltTool {
             "links=array of {href,text,title?,ariaLabel?} for every <a href>; outline=array of " +
             "{level,text,id?} for h1-h6 (best for navigating long pages).",
         ),
-      selector: z
-        .string()
-        .optional()
-        .describe(
-          'CSS selector to scope the read (defaults to "body"). Pass a tighter selector on large ' +
-            'pages — e.g. "#search" on Google, "main" on most articles — when only part of the page matters.',
-        ),
+      selector: readSelector,
       maxBytes: z
         .number()
         .int()
@@ -89,9 +83,7 @@ export function createReadPageTool(): XgooseBuiltTool {
     },
     execute: async ({ format, selector, maxBytes }) => {
       const max = maxBytes ?? resultBudgetBytes();
-      const sel = selector ?? "body";
-      const root = document.querySelector(sel);
-      if (!root) throw new Error(`No element matched selector: ${sel}`);
+      const root = readRoot(selector);
 
       if (format === "text") {
         const text = (root as HTMLElement).innerText ?? root.textContent ?? "";

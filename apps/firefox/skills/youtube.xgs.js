@@ -1,7 +1,7 @@
 // ==XGooseSkill==
 // @name youtube
 // @namespace youtube
-// @version 0.2.2
+// @version 0.2.3
 // @description YouTube search, captions, comments, channels, personal feeds, community posts, live chat, heatmaps, storyboard images and frame reading.
 // @match https://www.youtube.com/*
 // @match https://youtube.com/*
@@ -189,9 +189,13 @@ async function getPlaylist(a) {
 async function seekTo(a) {
  const id=videoId(a.video),current=videoId();
  if(current!==id)return {status:'navigation_required',url:videoUrl(id,a.seconds),next:{skill:'youtube',function:'seekTo',args:a}};
- const player=document.querySelector('video');player.currentTime=a.seconds;
+ const main=document.querySelector('#movie_player video');
+ const player=main || document.querySelector('video');
+ player.pause();
+ player.currentTime=a.seconds;
  await new Promise(resolve=>{if(!player.seeking)return resolve();player.addEventListener('seeked',resolve,{once:true});});
- player.pause();return {videoId:id,seconds:player.currentTime,url:videoUrl(id,player.currentTime),readFrame:'screenshot_page({selector:"#movie_player"})'};
+ return {videoId:id,seconds:player.currentTime,url:videoUrl(id,player.currentTime),
+  next:{tool:'screenshot_page',args:{selector:main?'#movie_player':'video'}}};
 }
 async function readThumbnail(a={}) {
  const video=await getVideo(a);return {imageContext:{requested:true,delivery:'urls_only_until_host_attaches',images:[{image:1,url:video.thumbnail}]}};
@@ -291,6 +295,6 @@ export default defineSkill({
  getComments:entry('评论按热门或最新读取；返回的 replies 和 cursor 可继续传入本函数。',z.object({video,order:z.enum(['top','newest']).optional(),cursor:continuation}),getComments),
  getChannel:entry('频道资料、视频与 tab 入口；channelId 使用 UC 开头 ID。',z.object({channelId:z.string().optional(),params:z.string().optional(),cursor:continuation}),getChannel),
  getPlaylist:entry('播放列表视频按实际顺序返回，包含 position 和续页 cursor。',z.object({playlistId:z.string(),cursor:continuation}),getPlaylist),
- seekTo:entry('定位并暂停当前视频；返回播放器局部截图的读图调用。',z.object({video,seconds:z.number().nonnegative()}),seekTo,{seconds:60}),
+ seekTo:entry('定位并暂停视频。取帧时用 next.args 单独调用浏览器工具 screenshot_page。',z.object({video,seconds:z.number().nonnegative()}),seekTo,{seconds:60}),
  readThumbnail:entry('读取视频缩略图像素。',z.object({video}),readThumbnail),
-},{instructions:'通过 skill_call 调用。字幕保留时间戳，长内容通过 offset 继续；特定问题先 searchTranscript。搜索排序使用返回的 filters.params。看视频画面时先 seekTo，再执行返回的 readFrame；缩略图用 readThumbnail。navigation_required 时导航到 url 并执行 next。'});
+},{instructions:'通过 skill_call 调用。字幕保留时间戳，长内容通过 offset 继续；特定问题先 searchTranscript。搜索排序使用返回的 filters.params。看视频画面时先 seekTo，等定位完成后再调用独立工具 screenshot_page，例如 {"selector":"#movie_player"}。缩略图用 readThumbnail。navigation_required 时导航到 url 并执行 next。'});

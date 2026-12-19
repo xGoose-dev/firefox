@@ -186,7 +186,12 @@ try{
   return state.done;
  },60000,'AI streaming did not complete');
  console.log('page reading and live Markdown passed');
- assert.equal(requests.length,2);assert.ok(requests[1].messages.some(m=>m.role==='tool'&&JSON.stringify(m).includes('Research the web')),'read_page did not return page content');
+ assert.equal(requests.length,2);
+ const offered = requests[0].tools.map(tool => tool.function.name);
+ assert.ok(offered.includes('skill_call') && offered.includes('read_page'));
+ assert.ok(!offered.includes('js_exec'),'disabled optional permission must hide js_exec');
+ assert.doesNotMatch(JSON.stringify(requests[0].messages), /Use raw `js_exec`/);
+ assert.ok(requests[1].messages.some(m=>m.role==='tool'&&JSON.stringify(m).includes('Research the web')),'read_page did not return page content');
  await writeFile('artifacts/firefox-e2e/research.png',await driver.takeScreenshot(),'base64');
 
  const share=await shadow.findElement(By.css('.btn-share-image'));
@@ -352,6 +357,7 @@ try{
   assert.ok(title.includes(scenario.window+' tokens'),title);assert.ok(!title.includes('UTF-8 bytes'),title);
   assert.equal(contextFixture.normal,scenario.reject?2:1);
   assert.equal(contextFixture.summaries>0,scenario.compact);
+  if(scenario.name==='large')assert.ok(contextFixture.sent.tools.some(tool=>tool.function.name==='js_exec'),'granted optional permission must restore js_exec');
   if(!scenario.compact)assert.ok(JSON.stringify(contextFixture.sent).includes(longPrompt),'large context was truncated');
   contextResults.push({name:scenario.name,model:scenario.model,normalRequests:contextFixture.normal,summaryRequests:contextFixture.summaries});
   await writeFile(`artifacts/firefox-e2e/context-${scenario.name}.png`,await driver.takeScreenshot(),'base64');

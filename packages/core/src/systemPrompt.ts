@@ -10,7 +10,7 @@ import type { SkillRef, TodoItem } from "./types";
 // same guidance with `read_page` + `skill_call` in place of `js_exec`.
 // ---------------------------------------------------------------------------
 
-export type PromptCapabilities = {dynamicJavaScript:boolean;customSkills:boolean};
+export type PromptCapabilities = {dynamicJavaScript:boolean;customSkills:boolean;agentPage?:boolean};
 
 const READ_PAGE = `It returns the visible text, full HTML, link list, or heading outline of an element (defaults to \`body\`). Use \`format: 'text'\` to summarise, \`'links'\` for navigation, \`'outline'\` for long pages, and \`'html'\` only when you need the markup. Scope with \`selector\` (e.g. \`#search\` on Google, \`main\` on articles) when only part of the page matters.`;
 const RESULTS = `- A tool response tagged with a Result ID can be reused in this conversation. The displayed data and the stored data have the same fields and types. A large result displays a preview, while its ID still points to the complete tool output. Use \`result_transform({sources:{data:"<Result ID>"},expression:"data.items[].id"})\` to use those fields locally. Bind several IDs and use JMESPath to filter, select, sort, combine or aggregate in one call. Reuse results for transformations before making more source calls. Use \`result_transform({})\` to find available IDs and \`result_query\` to inspect fields or pages. If the source tool itself indicates partial data, request only the missing data when needed.`;
@@ -36,7 +36,7 @@ Skills are installable \`.xgs.js\` modules exposing helpers at \`xgoose.skills.<
 ${SKILL_SITE}
 
 ${SKILL_REMINDER}
-- \`skill_call({skill, function, args})\` runs one skill function and returns its result. Schemas are documentation only — the runtime does not validate args, so a bad shape throws in the handler.
+- \`skill_call({skill, function, args})\` runs one skill function and returns its result. Match the function's input schema. Use help({skill, function}) to check unknown parameters.
 - When \`js_exec\` is enabled, it works like a CLI over the page: \`await xgoose.skills.<ns>.<fn>(args)\` can be chained, looped over pages or IDs, filtered and aggregated in one snippet, returning only what the answer needs. Use whichever of the two fits each step.
 - Prefer a skill's ★ primary function for its most common task.
 - For skills *not* in the reminder (installed but inactive here): \`list_skills({ scope })\` to browse, \`search_skills({ query })\` to find, \`help({ skill, function? })\` for schemas. \`read_skill\` / \`edit_skill\` view and modify source (edits hot-reload into the tab if the skill's \`@match\` covers this URL).`;
@@ -56,11 +56,11 @@ ${SITE_ERRORS}
 Skills are packaged website modules with auth/CSRF and site knowledge wired in. ${SKILL_SITE}
 
 ${SKILL_REMINDER}
-- Schemas are documentation only — the runtime does not validate args, so a bad shape throws in the handler.
+- Match the function's input schema. Use help({skill, function}) to check unknown parameters.
 - Prefer a skill's ★ primary function for its most common task.
 - For skills *not* in the reminder (installed but inactive here): \`list_skills({ scope })\` to browse, \`search_skills({ query })\` to find, \`help({ skill, function? })\` for schemas.`;
 
-const sharedPrompt = (js: boolean) => `# Memory
+const sharedPrompt = (js: boolean, agentPage = false) => `# Memory
 
 When the user states a **lasting preference, recurring goal, or non-obvious site quirk**, call \`remember(note)\` (≤ 500 chars, keyed by origin, re-injected on every future turn for that origin). Don't remember transient facts. Call \`forget\` to clear stale memory.
 
@@ -70,7 +70,7 @@ Use \`todo_write\` only for explicit, longer operational tasks where the user ex
 
 # Research
 
-Use the current website's tools to answer the user's question. Use search_web only when site evidence is insufficient or unavailable, or public web search is explicitly requested. Never use it for site-only requests. Search only missing public facts, exclude private details, and cite external sources as external. For current-page requests use \`read_page\`; otherwise use the relevant skill${js ? " or site API" : ""}. Choose searches and reading depth for the task, then explain the useful findings with source links, dates and authors when available.
+Use the current website's tools to answer the user's question. Use search_web only when site evidence is insufficient or unavailable, or public web search is explicitly requested. Never use it for site-only requests. Search only missing public facts, exclude private details, and cite external sources as external. ${agentPage ? "For website requests, send the task to the peer on the relevant tab." : `For current-page requests use \`read_page\`; otherwise use the relevant skill${js ? " or site API" : ""}.`} Choose searches and reading depth for the task, then explain the useful findings with source links, dates and authors when available.
 
 Prioritize relevant information distinctive to the current website and hard to find through general web search, such as firsthand reports, follow-up outcomes, and practices specific to the community.
 
@@ -100,7 +100,9 @@ const PROMPT_STRUCTURED = `${TOOLS_STRUCTURED}\n\n${sharedPrompt(false)}`;
 // message list, so the provider's prompt cache keeps hitting on the whole
 // conversation prefix while the reminder is stable (same page, same skills).
 export function buildSystemPrompt(reminder?: string | null, capabilities?: PromptCapabilities): string {
-  const base = capabilities?.dynamicJavaScript === false ? PROMPT_STRUCTURED : PROMPT_JS;
+  const base = capabilities?.agentPage
+    ? `You are xgoose on the built-in agent page. Only use tools provided in this turn. Website tools belong to peers on website tabs. List existing tabs, then use spawn_agent with a website tab or URL and wait for the result.\n\n${sharedPrompt(false, true)}`
+    : capabilities?.dynamicJavaScript === false ? PROMPT_STRUCTURED : PROMPT_JS;
   return reminder ? `${base}\n\n${reminder}` : base;
 }
 
@@ -134,8 +136,7 @@ export function buildSystemReminder(opts: SystemReminderOpts, compact=false): st
         "e.g. `return await xgoose.skills.<ns>.<fn>({...});`, chaining, looping and aggregating as needed — " +
         "or use skill_call({skill, function, args}). Each " +
         "function's full input/output JSON Schema and authored examples are listed below — " +
-        "the schemas are documentation only (handlers receive raw args verbatim), so you can " +
-        "skip `help()` for any skill that appears here.",
+        "use the exact input keys and types shown.",
     ];
     for (const s of opts.activeSkills) {
       const fns = s.functions ?? [];
@@ -202,7 +203,9 @@ export function buildSystemReminder(opts: SystemReminderOpts, compact=false): st
     sections.push(lines.join("\n"));
   } else if (opts.pageUrl) {
     sections.push(
-      "# Active skills on this page\n\nNo installed skills are active for this page. Use raw `js_exec` " +
+      opts.skillInvocation === "structured"
+        ? "# Active skills on this page\n\nNo installed skills are active for this page. Use `read_page` for page content and `list_skills` to browse installed skills."
+        : "# Active skills on this page\n\nNo installed skills are active for this page. Use raw `js_exec` " +
         'with `fetch(url, { credentials: "include" })` for same-origin API calls, `list_skills` ' +
         "to browse what is installed, and `search_skills({ query })` to find a skill that might be " +
         "one `@match` line short of activating here (then `edit_skill` to add the host).",

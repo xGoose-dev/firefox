@@ -87,17 +87,33 @@ class ReleaseSafetyTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'registry does not match'):
             release.build_archive(self.root, self.root / 'out')
 
-    def test_version_command_updates_only_release_packages(self):
+    def test_version_command_syncs_builtins_before_updating_release_packages(self):
         (self.root / 'scripts').mkdir()
         shutil.copyfile(SOURCE / 'scripts/set-version.mjs', self.root / 'scripts/set-version.mjs')
+        (self.root / 'scripts/sync-builtin-skills.py').write_text('''\
+import json
+from pathlib import Path
+import sys
+root = Path(__file__).resolve().parents[1]
+assert sys.argv[1] == '--upstream' and Path(sys.argv[2]).resolve() == root
+with (root / 'sync-runs').open('a') as runs:
+    runs.write(json.loads((root / 'package.json').read_text())['version'] + '\\n')
+if (root / 'fail-skill-sync').exists():
+    sys.exit(1)
+''')
         subprocess.run(['node', 'scripts/set-version.mjs', '0.2.9'], cwd=self.root, check=True, capture_output=True)
         self.assertEqual(release.release_version(self.root), '0.2.9')
         lock = json.loads((self.root / 'package-lock.json').read_text())
         self.assertEqual(lock['packages']['packages/core']['version'], '0.2.0')
+        (self.root / 'fail-skill-sync').touch()
+        result = subprocess.run(['node', 'scripts/set-version.mjs', '0.2.10'], cwd=self.root, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(release.release_version(self.root), '0.2.9')
         for version in ('0.0.0', '01.2.3', '1.2.65536', '1.2.3-beta', 'not-a-version'):
             result = subprocess.run(['node', 'scripts/set-version.mjs', version], cwd=self.root, capture_output=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(release.release_version(self.root), '0.2.9')
+        self.assertEqual((self.root / 'sync-runs').read_text().splitlines(), ['0.2.8', '0.2.9'])
 
 
 if __name__ == '__main__':

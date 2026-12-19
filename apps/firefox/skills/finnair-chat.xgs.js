@@ -1,7 +1,7 @@
 // ==XGooseSkill==
 // @name         finnair-chat
 // @namespace    finnairchat
-// @version      0.1.5
+// @version      0.1.6
 // @description  Finnair customer-service chat: human agent first, profile-assisted setup, partner award quotes, long queues and Amex-style audible alerts.
 // @match        https://finnair.com/*
 // @match        https://*.finnair.com/*
@@ -154,7 +154,7 @@ function state() {
   on('onEmbeddedMessageSent',record);
   on('onEmbeddedMessagingFirstBotMessageSent',detail=>{s.firstBot=true;record(detail);if(s.pending)void flushPending(s);});
   on('onEmbeddedMessagingConversationStarted',detail=>{
-    if(s.conversationId&&s.conversationId!==detail.conversationId){s.messages=[];s.cursor=null;s.humanRequested=false;s.alerts=[];s.firstBot=false;}
+    if(s.conversationId&&s.conversationId!==detail.conversationId){s.messages=[];s.cursor=null;s.humanRequested=false;s.alerts=[];s.firstBot=false;s.queuedAt=null;}
     s.conversationId=detail.conversationId;s.phase='connecting';save(s);
   });
   on('onEmbeddedMessagingConversationOpened',()=>{if(s.phase==='closed')s.phase='connecting';save(s);});
@@ -168,6 +168,40 @@ function state() {
   on('onEmbeddedMessagingWindowClosed',()=>{s.phase='closed';save(s);});
   return s;
 }
+// The next message wakes the wait directly. A polling timer in a background
+// tab can resume after the deadline and accidentally advance past a reply.
+async function waitForReply({cursor, timeoutMs=15000, signal}={}) {
+  signal?.throwIfAborted();
+  const s=state();
+  const anchor=cursor===undefined?s.cursor:cursor;
+  const at=anchor===null?-1:s.messages.findIndex(m=>m.id===anchor);
+  const lost=()=>anchor!==null && s.messages[at]?.id!==anchor;
+  const replies=()=>s.messages.slice(at+1).filter(m=>m.role!=='user');
+  if (!lost() && !replies().length && s.phase!=='ended') {
+    const events=['onEmbeddedMessageSent','onEmbeddedMessagingFirstBotMessageSent',
+      'onEmbeddedMessagingSessionStatusUpdate','onEmbeddedMessagingConversationClosed',
+      'onEmbeddedMessagingConversationStarted'];
+    let wake, cancel, timer;
+    try {
+      await new Promise((resolve,reject)=>{
+        wake=()=>{if(lost() || s.phase==='ended' || replies().length) resolve();};
+        cancel=()=>reject(signal.reason);
+        for (const name of events) window.addEventListener(name,wake);
+        signal?.addEventListener('abort',cancel,{once:true});
+        timer=setTimeout(resolve,timeoutMs);
+      });
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort',cancel);
+      for (const name of events) window.removeEventListener(name,wake);
+    }
+  }
+  if (lost()) return {status:'cursor_not_found',cursor:s.cursor,messages:[]};
+  const messages=replies();
+  const status=messages.length?'reply':s.phase==='ended'?'ended':'timeout';
+  return {...snapshot(),status,messages};
+}
+
 async function notify(reason) {
   const notice=showUserNotice(reason),audio=await playUserChime();notice.updateSound(audio);
   return {reason,audio,visible:notice.visible};
@@ -180,7 +214,7 @@ function snapshot() {
 }
 async function send(textToSend) {
   const s=state(),sdk=window.embeddedservice_bootstrap?.utilAPI;
-  if(!sdk?.sendTextMessage)return {status:'chat_not_ready',...snapshot()};
+  if(!sdk?.sendTextMessage)return {...snapshot(),status:'chat_not_ready'};
   const before=s.messages.length;
   await sdk.sendTextMessage(textToSend);
   const until=Date.now()+5000;
@@ -202,7 +236,7 @@ const instructions = `你是当前 Finnair 网页内的客服代理。每次先�
 客服沟通沿用 Amex chat 风格：简短、坚定、礼貌，通常一句 10–25 个英文词，一个意思；自然缩写，不写长信，不重复称呼、背景或每轮感谢。先回答对方的问题，再问下一项。真人接入后才分条说清日期、方向、舱位和乘客数，并要求每人 Avios、全部现金费用和币种；再问是否包含附加费和客服出票费。用户只问报价时，拿到完整信息即可。
 账户姓名、邮箱等先用 readProfile 和预填表单，缺什么再补什么。航班号与方向一起核对；PVG→DFW 与用户给的 AA127 可能不一致，交给真人确认，保持用户路线。使用完整年份和日期，查相邻日期时沿用用户给的范围。报价按当前客服答复，别拿旧聊天或积分表当作今天的完整税费报价。
 openChat 会沿现有页面按钮进入预填表单；按钮消失但聊天窗口未出现时，使用 Salesforce 官方 launchChat 打开现有会话。profile_form 且 missingFields 非空就读取 profile 补齐后再继续。prechat_loading 表示正在加载预填资料，保留当前弹窗继续等待；connecting 表示聊天还在加载，不等于已排队。requestHuman 在首条机器人消息到达后通过 Salesforce 官方发送 API 请求转人工。pending 表示回显未确认，用 readMessages / waitForReply 核对，不重复发同一句。
-readMessages 默认紧凑输出，cursor 是实际消息 ID。waitForReply 使用上次返回的 cursor，每次最多 60 秒；timeout 时继续等，不结束任务。用 startMonitoring 开启真人接入与新回复提示音；需要用户回答或拿到完整报价时调用 notifyUser。声音使用与 Amex chat 相同的上升音型；首次点一次页面上的“播放提示音”可启用浏览器音频。等待仍需保持 xgoose 对话运行；停止后不能声称 agent 会继续自动答复。按用户语言简短报告结果、未回答项或实际阻碍。`;
+readMessages 返回实际消息 ID 作为 cursor。等待回复优先单独调用 skill_call({skill:"finnair-chat",function:"waitForReply",args:{cursor,timeoutMs:15000},timeoutMs:30000})。把 cursor 换成上次读取的值。timeout 表示本轮未收到回复，沿用返回的 cursor 继续等。若外层工具超时，先用 readMessages 从上次已读位置补读。cursor_not_found 时用 readMessages 重新定位。避免在一次脚本内反复等待。用 startMonitoring 开启真人接入与新回复提示音。需要用户回答或拿到完整报价时，使用 skill_call({skill:"finnair-chat",function:"notifyUser",args:{reason:"请查看客服回复"}})，填入具体事由。声音使用与 Amex chat 相同的上升音型；首次点一次页面上的“播放提示音”可启用浏览器音频。等待仍需保持 xgoose 对话运行；停止后不能声称 agent 会继续自动答复。按用户语言简短报告结果、未回答项或实际阻碍。`;
 
 export default defineSkill({
   openChat: fn({summary:'Open Finnair chat and advance its populated pre-chat form. Returns the current stage; connecting is not queued.',input:z.object({waitMs:z.number().int().min(500).max(30000).optional()}),handler:async({waitMs=10000}={})=>{
@@ -252,13 +286,11 @@ export default defineSkill({
     const rows=s.messages.slice(at+1);return {...snapshot(),messages:limit?rows.slice(-limit):rows};
   }}),
   sendMessage: fn({summary:'Send through the official Salesforce end-user API and verify the outgoing echo. pending requires reading before retrying.',input:z.object({text:z.string().min(1).max(4000)}),handler:({text})=>send(text)}),
-  waitForReply: fn({summary:'Wait up to 60 seconds for a new bot/human message after the real cursor. timeout preserves the queue and should be followed by another wait.',input:z.object({cursor:z.string().nullable().optional(),timeoutMs:z.number().int().min(1000).max(60000).optional()}),handler:async({cursor,timeoutMs=45000}={})=>{
-    const s=state(),anchor=cursor??s.cursor,at=anchor?s.messages.findIndex(m=>m.id===anchor):-1;
-    if(anchor&&at<0)return {status:'cursor_not_found',cursor:s.cursor,messages:[]};
-    const deadline=Date.now()+timeoutMs;
-    do{const messages=s.messages.slice(at+1).filter(m=>m.role!=='user');if(messages.length)return {...snapshot(),status:'reply',messages};if(s.phase==='ended')return snapshot();await sleep(250);}while(Date.now()<deadline);
-    return {...snapshot(),status:'timeout',messages:[]};
-  }}),
+  waitForReply: fn({
+    summary:'Wait once for messages after the last read cursor. Defaults to 15s. Use skill_call with an outer timeout longer than timeoutMs. Continue after timeout with the returned cursor.',
+    input:z.object({cursor:z.string().nullable().optional(),timeoutMs:z.number().int().min(1000).max(60000).optional()}),
+    handler:waitForReply,
+  }),
   startMonitoring: fn({summary:'Enable automatic visible and audible notices for live agent replies in this tab. The chat session and agent remain in the same page.',input:z.object({}),handler:()=>{const s=state();s.monitor=true;save(s);const notice=showUserNotice('Finnair：正在关注客服回复。点击播放提示音启用声音。');return {...snapshot(),visible:notice.visible};}}),
   stopMonitoring: fn({summary:'Stop this skill’s automatic reply alerts without closing or changing the Finnair conversation.',input:z.object({}),handler:()=>{const s=state();s.monitor=false;save(s);return snapshot();}}),
   notifyUser: fn({summary:'Play the Amex-style rising chime and show a visible reason or the completed quote.',input:z.object({reason:z.string().min(1).max(500)}),handler:({reason})=>notify(reason)}),

@@ -1,13 +1,14 @@
 // ==XGooseSkill==
 // @name         amex-offers
 // @namespace    amex
-// @version      0.2.2
+// @version      0.2.3
 // @description  American Express Offers automation — list / add / track via DOM clicks on global.americanexpress.com.
 // @match        *://global.americanexpress.com/*
 // @match        *://www.americanexpress.com/*
 // @detect       /(^|\.)americanexpress\.com$/.test(location.hostname)
 // @run-at       document_idle
 // @primary      listOffers
+// @action       Bonus progress | Use getSpendForBonus on my Amex activity to total eligible spending and break down exclusions. Compare the total with my welcome bonus target if known. Include the activity period and card page link.
 // @connect      <self>
 // @keyword      amex
 // @keyword      american express

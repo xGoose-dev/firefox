@@ -1,12 +1,13 @@
 // ==XGooseSkill==
 // @name walmart
 // @namespace walmart
-// @version 0.2.2
+// @version 0.2.3
 // @description Walmart and Walmart Business product, review, account, membership and cart reader.
 // @match https://www.walmart.com/*
 // @match https://business.walmart.com/*
 // @detect ['www.walmart.com','business.walmart.com'].includes(location.hostname)
 // @primary readCurrentPage
+// @action Product highlights | Summarize this product’s price, variants and features, then group recurring praise and complaints from the available reviews. On a results page, compare the listed products instead. Include product links and review authors and dates.
 // @connect <self>
 // ==/XGooseSkill==
 

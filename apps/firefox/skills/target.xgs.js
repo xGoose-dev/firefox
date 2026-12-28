@@ -1,11 +1,12 @@
 // ==XGooseSkill==
 // @name target
 // @namespace target
-// @version 0.2.1
+// @version 0.2.2
 // @description Browser-session product, reviews, account and order page reader.
 // @match https://www.target.com/*
 // @detect location.hostname.endsWith('target.com')
 // @primary readCurrentPage
+// @action Product highlights | Summarize this product’s price, variants and features, then group recurring praise and complaints from the available reviews. On a results page, compare the listed products instead. Include product links and review authors and dates.
 // @connect <self>
 // ==/XGooseSkill==
 

@@ -1,7 +1,7 @@
 // ==XGooseSkill==
 // @name        zillow
 // @namespace   zillow
-// @version     0.2.3
+// @version     0.2.4
 // @description Zillow search-results scraper. Reads listings, region info, filters, and pagination from the page's hydrated `__NEXT_DATA__` blob. Includes session SSR searches and property detail/history reads.
 // @match       *://www.zillow.com/*
 // @match       *://zillow.com/*
@@ -9,6 +9,7 @@
 // @run-at      document_idle
 // @connect     <self>
 // @primary     getCurrentSearchResults
+// @action      Compare listings | Compare listings in the current area by price, size, location and amenities. On a single listing, highlight costs, property details and tradeoffs. Include listing dates and links. Ask for a location if needed.
 // @keyword     zillow
 // @keyword     rental
 // @keyword     rentals

@@ -1,7 +1,7 @@
 // ==XGooseSkill==
 // @name        china-airlines-awards
 // @namespace   ci
-// @version     0.1.1
+// @version     0.1.2
 // @description China Airlines (CI / Dynasty Flyer) award search helper. Booking URL + session helpers; real search is gated until a live session capture is done.
 // @match       *://membersonair.china-airlines.com/*
 // @match       *://www.china-airlines.com/*
@@ -9,6 +9,7 @@
 // @run-at      document_idle
 // @connect     <self>
 // @primary     bookingUrl
+// @action      Award search link | Use bookingUrl to find the airline’s award search page. Give me the link and walk me through which route, travel dates, cabin and passengers to enter for my trip.
 // @keyword     china airlines
 // @keyword     CI
 // @keyword     Dynasty Flyer

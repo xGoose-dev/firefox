@@ -1,10 +1,11 @@
 // ==XGooseSkill==
 // @name         united-awards
 // @namespace    united
-// @version      0.1.1
+// @version      0.1.2
 // @description  United MileagePlus award calendar: daily miles by cabin, original cash currencies, mixed-cabin indicators and multi-month scans through the browser session.
 // @match        https://www.united.com/*
 // @primary      searchCalendar
+// @action       Cheapest award dates | Check the award calendar for my route and travel window. Rank dates by miles in my cabin and include fees, currency and booking links where available. Ask for any missing trip details.
 // @keyword      United
 // @keyword      UA
 // @keyword      MileagePlus

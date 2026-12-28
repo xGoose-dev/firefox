@@ -1,10 +1,11 @@
 // ==XGooseSkill==
 // @name weread
 // @namespace weread
-// @version 0.2.0
+// @version 0.2.1
 // @description 微信读书网页会话：公开搜书、排行、元数据和目录；登录后的书架、进度、划线、想法、章内讨论与阅读数据。无需手动 Key。
 // @match https://weread.qq.com/*
 // @primary search
+// @action 回顾划线 | 读取我在当前书里的划线和想法，按章节归纳重点，区分原文和个人笔记，附书名、作者、记录日期和章节链接。
 // @homepage https://weread.qq.com/
 // @keyword 微信读书
 // @author xgoose

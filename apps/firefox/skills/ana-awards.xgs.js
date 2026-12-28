@@ -1,7 +1,7 @@
 // ==XGooseSkill==
 // @name        ana-awards
 // @namespace   ana
-// @version     0.1.1
+// @version     0.1.2
 // @description ANA award search helper. Booking URL builder + multi-city form helpers (uscardforum #491401). Real award search is gated until a live session capture is done.
 // @match       *://aswbe-i.ana.co.jp/*
 // @match       *://www.ana.co.jp/*
@@ -9,6 +9,7 @@
 // @run-at      document_idle
 // @connect     <self>
 // @primary     bookingUrl
+// @action      Award search link | Use bookingUrl to find the airline’s award search page. Give me the link and walk me through which route, travel dates, cabin and passengers to enter for my trip.
 // @keyword     ana
 // @keyword     all nippon airways
 // @keyword     全日空

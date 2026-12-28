@@ -1,11 +1,12 @@
 // ==XGooseSkill==
 // @name youtube
 // @namespace youtube
-// @version 0.2.3
+// @version 0.2.4
 // @description YouTube search, captions, comments, channels, personal feeds, community posts, live chat, heatmaps, storyboard images and frame reading.
 // @match https://www.youtube.com/*
 // @match https://youtube.com/*
 // @primary getVideo
+// @action Summarize | Summarize the current YouTube video using youtube.getVideo and youtube.getTranscript. Follow nextOffset through the captions and link key points to timestamps. If captions are unavailable, give an overview based on the description and chapters. Include the title, channel, publication date and video link. If no video is open, ask for its link.
 // @keyword YouTube
 // @keyword 视频
 // @keyword 字幕

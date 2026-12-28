@@ -1,13 +1,14 @@
 // ==XGooseSkill==
 // @name        hilton-awards
 // @namespace   hilton
-// @version     0.2.2
+// @version     0.2.3
 // @description Hilton Honors property rate search. Same-origin scraper for Hilton's `hotel_shopAvailOptions_shopPropAvail` Apollo GraphQL endpoint with operation-name allowlisting. Anonymous-friendly for cash; points pricing requires Hilton Honors login. Run on www.hilton.com.
 // @match       *://www.hilton.com/*
 // @detect      location.hostname === 'www.hilton.com'
 // @run-at      document_idle
 // @connect     <self>
 // @primary     findAvailability
+// @action      Find award nights | Check this hotel’s availability over my travel window. Compare nightly points and cash rates, highlight the best redemption dates and link to the hotel. Ask for the property or dates if needed.
 // @keyword     hilton
 // @keyword     honors
 // @keyword     hilton honors

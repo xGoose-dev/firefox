@@ -153,8 +153,24 @@ try{
   assert.equal(await launcherCovered(),false,'launcher remains reachable after fullscreen');
  }
  console.log('launcher: Settings never persists, toolbar message opens hidden chat, ordinary navigation stays below controls; native fullscreen hides overlay');
+ // A site can stretch every top-level div over the viewport, including our host.
+ await driver.executeScript(`
+  const style=document.createElement('style');
+  style.id='stretch-roots';
+  style.textContent='body > div {position:fixed;inset:0;pointer-events:auto}';
+  document.head.append(style);
+  document.querySelector('h1').addEventListener('contextmenu', event => {
+   event.preventDefault();
+   event.currentTarget.dataset.contextMenu=String(event.isTrusted);
+  }, {once:true});
+ `);
+ const heading=await driver.findElement(By.css('h1'));
+ await driver.actions().contextClick(heading).perform();
+ assert.equal(await heading.getAttribute('data-context-menu'),'true','the page should receive right-clicks outside xgoose');
  await (await shadow.findElement(By.css('.toggle'))).click();
  await driver.wait(async()=>driver.executeScript("return !!document.querySelector('#xgoose-root').shadowRoot.querySelector('.panel.open')"),10000,'panel did not open');
+ await driver.executeScript("document.querySelector('#stretch-roots').remove()");
+ console.log('pointer events: a full-size host lets the page receive right-clicks and the launcher opens chat');
  await driver.executeScript("window.dispatchEvent(new Event('xgoose:user-scripts-required'))");
  await (await shadow.findElement(By.css('.in-text'))).sendKeys('Read this page and summarize how xgoose works.');
  await (await shadow.findElement(By.css('.btn-send'))).click();

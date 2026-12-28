@@ -1,7 +1,7 @@
 // ==XGooseSkill==
 // @name        zhihu
 // @namespace   zhihu
-// @version     0.2.3
+// @version     0.2.4
 // @description 知乎 (zhihu.com) Q&A + article reader. Browser-session API and loaded-page reader — search, questions/answers/articles/comments, hot searches, users and images. Reply to the user in Chinese (中文).
 // @match       *://www.zhihu.com/*
 // @match       *://zhuanlan.zhihu.com/*
@@ -9,6 +9,7 @@
 // @run-at      document_idle
 // @connect     <self>
 // @primary     search
+// @action      整理回答 | 阅读当前问题和相关回答，比较不同观点、依据和适用条件，附答主、发布日期和回答链接。若在列表页，先挑选近期讨论的问题。
 // @keyword     zhihu
 // @keyword     知乎
 // @keyword     Chinese Quora

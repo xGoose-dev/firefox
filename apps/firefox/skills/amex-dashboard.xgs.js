@@ -1,12 +1,13 @@
 // ==XGooseSkill==
 // @name         amex-dashboard
 // @namespace    amexd
-// @version      0.1.4
+// @version      0.1.5
 // @description  American Express dashboard automation. List/sort/search/claim Amex Offers across every card on the account, query enrolled offers by category, read benefit trackers and balances. API-driven (no DOM clicks).
 // @match        *://global.americanexpress.com/*
 // @detect       location.hostname === 'global.americanexpress.com'
 // @run-at       document_idle
 // @primary      getDashboard
+// @action       Expiring offers | Review my enrolled Amex Offers across cards. Sort by expiration date and include the merchant, eligible card, spending requirement, reward and offer link.
 // @connect      <self>
 // @connect      functions.americanexpress.com
 // @keyword      amex

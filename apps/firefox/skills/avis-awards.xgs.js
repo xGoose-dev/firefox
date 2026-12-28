@@ -1,13 +1,14 @@
 // ==XGooseSkill==
 // @name        avis-awards
 // @namespace   avis
-// @version     0.1.1
+// @version     0.1.2
 // @description Avis car-rental price scanner across 621 bundled AWD codes plus user-supplied codes. Same-origin against avis.com /web/reservation/vehicles. Mirrors uscardforum #496996 / greasyfork 576502 (v2.2).
 // @match       *://www.avis.com/*
 // @detect      location.hostname === 'www.avis.com'
 // @run-at      document_idle
 // @connect     <self>
 // @primary     scanPrices
+// @action      Compare rental rates | Compare Avis prices for my pickup and return locations and dates, using the discount codes I supply. Show car classes, rates and totals with currency and the booking link. Ask for missing details.
 // @keyword     avis
 // @keyword     car rental
 // @keyword     AWD

@@ -1,12 +1,13 @@
 // ==XGooseSkill==
 // @name         marriott-awards
 // @namespace    marriott
-// @version      0.3.2
+// @version      0.3.3
 // @description  Marriott Bonvoy property calendar search. Same-origin scraper for phoenixShopADFSearchProductsByProperty GraphQL endpoint with persisted-query allowlisting.
 // @match        *://www.marriott.com/*
 // @detect       location.hostname === 'www.marriott.com'
 // @run-at       document_idle
 // @primary      findAvailability
+// @action       Cheapest nights | Read the rate calendar for this Marriott hotel and compare nightly cash prices over my travel window. Highlight the cheapest dates, currency and hotel link. Ask for missing stay details.
 // @connect      <self>
 // @keyword      marriott
 // @keyword      bonvoy

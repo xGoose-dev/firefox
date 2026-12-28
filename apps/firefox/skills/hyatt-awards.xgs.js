@@ -1,12 +1,13 @@
 // ==XGooseSkill==
 // @name         hyatt-awards
 // @namespace    hyatt
-// @version      0.3.4
+// @version      0.3.5
 // @description  World of Hyatt award/cash search + Pay My Way + promo tracker. Same-origin scraper for hyatt.com.
 // @match        *://www.hyatt.com/*
 // @detect       location.hostname === 'www.hyatt.com'
 // @run-at       document_idle
 // @primary      findAvailability
+// @action       Find award nights | Check this hotel’s availability over my travel window. Compare nightly points and cash rates, highlight the best redemption dates and link to the hotel. Ask for the property or dates if needed.
 // @connect      <self>
 // @keyword      hyatt
 // @keyword      world of hyatt

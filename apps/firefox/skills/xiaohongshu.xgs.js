@@ -1,7 +1,7 @@
 // ==XGooseSkill==
 // @name        xiaohongshu
 // @namespace   xhs
-// @version     0.3.1
+// @version     0.3.2
 // @description 小红书搜索与排序、笔记正文和图片、评论加载、用户主页；复用网页原生接口，保留当前页面。
 // @match       *://www.xiaohongshu.com/*
 // @match       *://xiaohongshu.com/*
@@ -11,6 +11,7 @@
 // @connect     edith.xiaohongshu.com
 // @connect     so.xiaohongshu.com
 // @primary     readNote
+// @action      总结笔记 | 用 getCurrentNote 读取当前笔记，结合图片和评论整理实用步骤、花费、注意事项和不同体验，附作者、日期及笔记链接。若在搜索页，比较当前结果里的相关笔记。
 // @keyword     xiaohongshu
 // @keyword     小红书
 // @keyword     RedNote

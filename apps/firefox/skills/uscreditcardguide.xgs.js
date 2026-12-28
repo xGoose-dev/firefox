@@ -1,13 +1,14 @@
 // ==XGooseSkill==
 // @name         uscreditcardguide
 // @namespace    usccg
-// @version      0.2.1
+// @version      0.2.2
 // @description  美国信用卡指南 (uscreditcardguide.com) blog reader. Anonymous WP REST against /wp-json/wp/v2/*.
 // @match        *://www.uscreditcardguide.com/*
 // @match        *://uscreditcardguide.com/*
 // @detect       location.hostname.endsWith('uscreditcardguide.com')
 // @run-at       document_idle
 // @primary      searchPosts
+// @action       信用卡要点 | 读取当前文章，整理开卡奖励、消费要求、年费、福利和申请条件，附作者、更新日期及原文链接。若未打开文章，问我想查的信用卡。
 // @keyword      uscreditcardguide
 // @keyword      USCCG
 // @keyword      信用卡指南

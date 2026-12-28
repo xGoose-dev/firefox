@@ -1,10 +1,11 @@
 // ==XGooseSkill==
 // @name         delta-awards
 // @namespace    delta
-// @version      0.1.2
+// @version      0.1.3
 // @description  Delta SkyMiles award offers through rm-offer-gql: miles, available seats, trip summaries, original price fields and multi-date searches in the current browser session.
 // @match        https://www.delta.com/*
 // @primary      searchOffers
+// @action       Compare awards | Compare available award flights for my route and dates by miles, fees, cabin and number of stops. Include carriers, travel times and booking links. Ask for missing trip details.
 // @keyword      Delta
 // @keyword      DL
 // @keyword      SkyMiles

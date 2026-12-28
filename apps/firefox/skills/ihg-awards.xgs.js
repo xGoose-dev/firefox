@@ -1,7 +1,7 @@
 // ==XGooseSkill==
 // @name        ihg-awards
 // @namespace   ihg
-// @version     0.1.2
+// @version     0.1.3
 // @description IHG One Rewards property rate search. Cross-origin scraper for `apis.ihg.com/availability/v3/hotels/offers`. Anonymous returns BOTH cash AND points pricing in a single call. Run on www.ihg.com.
 // @match       *://www.ihg.com/*
 // @detect      location.hostname === 'www.ihg.com'
@@ -9,6 +9,7 @@
 // @connect     <self>
 // @connect     apis.ihg.com
 // @primary     findAvailability
+// @action      Find award nights | Check this hotel’s availability over my travel window. Compare nightly points and cash rates, highlight the best redemption dates and link to the hotel. Ask for the property or dates if needed.
 // @keyword     ihg
 // @keyword     intercontinental
 // @keyword     holiday inn

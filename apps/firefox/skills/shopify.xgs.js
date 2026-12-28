@@ -1,11 +1,12 @@
 // ==XGooseSkill==
 // @name shopify
 // @namespace shopify
-// @version 0.2.2
+// @version 0.2.3
 // @description Shopify storefront search, product links, variant prices and availability, reviews, account and orders.
 // @match https://*/*
 // @detect !!document.querySelector('script[src*="cdn.shopify.com"],link[href*="cdn.shopify.com"]')
 // @primary readCurrentPage
+// @action Product highlights | Summarize this product’s price, variants and features, then group recurring praise and complaints from the available reviews. On a results page, compare the listed products instead. Include product links and review authors and dates.
 // @connect <self>
 // ==/XGooseSkill==
 

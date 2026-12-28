@@ -1,6 +1,6 @@
 # Firefox store submission
 
-Firefox 0.5.25 uses the add-on ID `xgoose@uscard.dev`.
+Firefox 0.5.26 uses the add-on ID `xgoose@uscard.dev`.
 Existing store listing: https://addons.mozilla.org/firefox/addon/xgoose/
 Public source: https://github.com/xGoose-dev/firefox
 

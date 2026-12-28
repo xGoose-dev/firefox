@@ -1,10 +1,11 @@
 // ==XGooseSkill==
 // @name google-hotels
 // @namespace googleHotels
-// @version 0.1.0
+// @version 0.1.1
 // @description Google Hotels 原生 AtySUc API：酒店与度假租赁、入住日期、人数、房间、免费取消、评分、位置和住宿总价。
 // @match https://www.google.com/*
 // @primary search
+// @action Compare stays | Compare the stays in the current results by location, price for my dates, fees, ratings and cancellation terms. On a property page, summarize that stay and its tradeoffs. Include the dates, currency and listing links.
 // @homepage https://www.google.com/travel/hotels
 // @keyword hotels
 // @keyword Google 酒店

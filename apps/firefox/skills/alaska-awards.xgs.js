@@ -1,13 +1,14 @@
 // ==XGooseSkill==
 // @name        alaska-awards
 // @namespace   alaska
-// @version     0.4.2
+// @version     0.4.3
 // @description Alaska Airlines award/cash flight search. Programmatic equivalent of the AS Enhancer + AS Batch Award Search userscripts (uscardforum topic 492786). Run on www.alaskaair.com.
 // @match       *://www.alaskaair.com/*
 // @detect      location.hostname === 'www.alaskaair.com'
 // @run-at      document_idle
 // @connect     <self>
 // @primary     findAwards
+// @action      Compare awards | Compare available award flights for my route and dates by miles, fees, cabin and number of stops. Include carriers, travel times and booking links. Ask for missing trip details.
 // @keyword     alaska
 // @keyword     AS
 // @keyword     AS Enhancer

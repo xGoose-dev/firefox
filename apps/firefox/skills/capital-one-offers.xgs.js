@@ -1,7 +1,7 @@
 // ==XGooseSkill==
 // @name        capital-one-offers
 // @namespace   c1o
-// @version     0.1.3
+// @version     0.1.4
 // @description Capital One Shopping (web) + Capital One Offers (miles) feed scraper. Same-origin against capitaloneshopping.com / capitaloneoffers.com. Lifted from uscardforum #493086 / Capital-One-Offers-Ultimate-API-Scraper v45.1.
 // @match       *://capitaloneshopping.com/*
 // @match       *://*.capitaloneshopping.com/*
@@ -11,6 +11,7 @@
 // @run-at      document_idle
 // @connect     <self>
 // @primary     listAllOffers
+// @action      Compare offers | Compare offers on the current Capital One site by merchant, earning rate and spending conditions. Group cash and miles offers separately and include expiration dates and links where listed.
 // @keyword     capital one
 // @keyword     C1
 // @keyword     C1S

@@ -1,7 +1,7 @@
 // ==XGooseSkill==
 // @name        iprefer-awards
 // @namespace   iprefer
-// @version     0.1.1
+// @version     0.1.2
 // @description I Prefer Hotel Rewards property discovery + indicative pricing. Cross-origin scraper for `ptgapis.com/rate-fetch/v2`. NO date-specific availability — iPrefer's public API only returns "from" rates. Run on iprefer.com.
 // @match       *://iprefer.com/*
 // @match       *://www.iprefer.com/*
@@ -10,6 +10,7 @@
 // @connect     <self>
 // @connect     ptgapis.com
 // @primary     getRates
+// @action      Compare hotels | Find I Prefer hotels in my destination and compare their indicative starting cash and points rates. Include property names, locations, currencies and hotel links. Ask for a destination if needed.
 // @keyword     iprefer
 // @keyword     i prefer
 // @keyword     preferred hotels

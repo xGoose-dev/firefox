@@ -1,13 +1,14 @@
 // ==XGooseSkill==
 // @name         vbulletin-forum
 // @namespace    vbulletin
-// @version      0.2.3
+// @version      0.2.4
 // @description  Generic helpers for vBulletin 3.x/4.x forums (search posts/threads, read threads, see post pictures, recent threads, forum listings).
 // @match        *://www.flyertalk.com/*
 // @match        *://flyertalk.com/*
 // @detect       location.hostname.endsWith('flyertalk.com') || !!document.querySelector('meta[name="generator"][content*="vBulletin"]') || /vbulletin/i.test(document.documentElement.outerHTML.slice(0, 4000))
 // @run-at       document_idle
 // @primary      searchPosts
+// @action       Thread highlights | Read this forum thread and summarize the original question, useful replies and latest developments. Cite post numbers, authors, dates and links. On an index page, highlight recent threads.
 // @keyword      vbulletin
 // @keyword      forum
 // @keyword      thread

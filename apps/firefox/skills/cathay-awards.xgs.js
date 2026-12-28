@@ -1,7 +1,7 @@
 // ==XGooseSkill==
 // @name        cathay-awards
 // @namespace   cx
-// @version     0.3.1
+// @version     0.3.2
 // @description Cathay Pacific (CX) award search helper. Builds the redibe deep-link, captures the in-page TAB_ID/ENC, and POSTs Asia Miles availability against book.cathaypacific.com directly.
 // @match       *://*.cathaypacific.com/*
 // @match       *://book.cathaypacific.com/*
@@ -11,6 +11,7 @@
 // @connect     <self>
 // @connect     api.cathaypacific.com
 // @primary     bookingUrl
+// @action      Compare awards | Compare available award flights for my route and dates by miles, fees, cabin and number of stops. Include carriers, travel times and booking links. Ask for missing trip details.
 // @keyword     cathay
 // @keyword     cathay pacific
 // @keyword     CX

@@ -1,10 +1,11 @@
 // ==XGooseSkill==
 // @name google-flights
 // @namespace googleFlights
-// @version 0.2.0
+// @version 0.2.1
 // @description Google Flights 航班搜索：原生 tfs protobuf、单程、往返、灵活日期、舱位、旅客和直飞过滤。复用浏览器会话，无需第三方 API Key。
 // @match https://www.google.com/*
 // @primary searchFlights
+// @action Compare flights | Compare the flights on this page by total price, schedule, stops, layover length and travel time. Highlight the best tradeoffs with airline names, dates and search links.
 // @homepage https://www.google.com/travel/flights
 // @keyword google flights
 // @keyword 谷歌航班

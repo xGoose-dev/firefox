@@ -1,12 +1,13 @@
 // ==XGooseSkill==
 // @name         zsxq
 // @namespace    zsxq
-// @version      0.1.4
+// @version      0.1.5
 // @description  知识星球前端 API：当前登录用户、星球、主题、搜索、正文、图片和评论，复用网页登录态。
 // @match        https://wx.zsxq.com/*
 // @connect      api.zsxq.com
 // @connect      <self>
 // @primary      getGroups
+// @action       星球动态 | 阅读当前星球最近的主题和相关评论，按话题整理重要分享、问答和后续进展，附作者、日期和原帖链接。
 // @keyword      知识星球
 // @keyword      zsxq
 // ==/XGooseSkill==

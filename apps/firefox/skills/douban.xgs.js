@@ -1,10 +1,11 @@
 // ==XGooseSkill==
 // @name douban
 // @namespace douban
-// @version 0.1.0
+// @version 0.1.1
 // @description 豆瓣现有网页登录会话：个人看过／想看／在看记录、完整短评、影评列表和影评全文，保留标题、原生评分、日期与下一页链接。
 // @match https://movie.douban.com/*
 // @primary getMyMarks
+// @action 我的观影记录 | 按最近标记的时间整理我看过和想看的电影，结合评分和短评总结观影偏好，附片名、标记日期和豆瓣链接。
 // @homepage https://movie.douban.com/
 // @keyword 豆瓣
 // @keyword Douban

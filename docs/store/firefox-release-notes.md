@@ -1,9 +1,6 @@
-Firefox 0.5.25 adds scheduled website tasks. Enable them in Settings to run
-a prompt or check a page on a recurring schedule. Choose a time zone and
-whether to catch up or skip missed runs when you reopen Firefox. You can also
-run a task immediately and inspect its history.
+Firefox 0.5.26 fixes an issue that could block clicks, right-clicks and drags
+outside xgoose on sites such as ComfyUI. You can still use the launcher,
+chat panel and share dialog as usual.
 
-Desktop users can choose ntfy channels for alerts. Browser alerts and custom
-JavaScript conditions use the optional Notifications and User Scripts
-permissions. xgoose groups task tabs where Firefox supports tab groups and
-stores task history and pending notifications locally.
+This release also adds shortcuts to 39 built-in skills, including flight
+comparisons and video summaries.

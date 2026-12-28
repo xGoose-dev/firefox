@@ -1,11 +1,12 @@
 // ==XGooseSkill==
 // @name redfin
 // @namespace redfin
-// @version 0.1.3
+// @version 0.1.4
 // @description redfin.com property search and details using the current website session.
 // @match *://www.redfin.com/*
 // @match *://redfin.com/*
 // @primary searchProperties
+// @action Compare listings | Compare listings in the current area by price, size, location and amenities. On a single listing, highlight costs, property details and tradeoffs. Include listing dates and links. Ask for a location if needed.
 // @keyword real estate
 // @keyword rentals
 // @keyword 买房

@@ -1,12 +1,13 @@
 // ==XGooseSkill==
 // @name         instagram
 // @namespace    instagram
-// @version      0.1.1
+// @version      0.1.2
 // @description  Instagram API reader backed by Instaloader: profiles, posts/reels, comments, Stories, highlight lists, account/hashtag search and images.
 // @match        http://127.0.0.1:18061/*
 // @match        http://localhost:18061/*
 // @connect      <self>
 // @primary      getProfile
+// @action       Post highlights | Read this Instagram post or Reel and its comments. Summarize the caption and main reactions, linking to the post with its author and date. If needed, ask me for a post URL.
 // @keyword      instagram
 // @keyword      ins
 // @keyword      reels

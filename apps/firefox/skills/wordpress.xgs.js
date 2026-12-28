@@ -1,7 +1,7 @@
 // ==XGooseSkill==
 // @name         wordpress
 // @namespace    wordpress
-// @version      0.1.2
+// @version      0.1.3
 // @description  WordPress 网站自动识别：文章/页面搜索、正文与图片、评论、作者、分类标签、自定义内容类型和 REST 能力发现。
 // @match        https://*/*
 // @match        http://*/*
@@ -9,6 +9,7 @@
 // @run-at       document_idle
 // @connect      <self>
 // @primary      searchPosts
+// @action       文章摘要 | 阅读当前文章及评论，整理作者的主要观点、例子和读者反馈，附作者、发布时间及文章与评论链接。
 // @keyword      wordpress
 // @keyword      wp-json
 // @keyword      blog

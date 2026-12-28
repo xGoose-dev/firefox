@@ -1,13 +1,14 @@
 // ==XGooseSkill==
 // @name         aa-awards
 // @namespace    aaAwards
-// @version      0.3.1
+// @version      0.3.2
 // @description  American Airlines award/cash calendar scanner. Same-origin POST to www.aa.com/booking/api/search/calendar.
 // @match        *://www.aa.com/*
 // @match        *://aa.com/*
 // @detect       location.hostname.endsWith('aa.com')
 // @run-at       document_idle
 // @primary      scanMonths
+// @action       Cheapest award dates | Check the award calendar for my route and travel window. Rank dates by miles in my cabin and include fees, currency and booking links where available. Ask for any missing trip details.
 // @connect      <self>
 // @keyword      american airlines
 // @keyword      AA

@@ -1,7 +1,7 @@
 // ==XGooseSkill==
 // @name         uscardforum
 // @namespace    uscf
-// @version      0.2.15
+// @version      0.2.16
 // @description  美卡论坛：搜索信用卡、积分与旅行讨论，汇总社区共识和实测 DP。
 // @match        *://www.uscardforum.com/*
 // @match        *://uscardforum.com/*
@@ -9,6 +9,7 @@
 // @run-at       document_idle
 // @require      discourse-forum@0.2.19
 // @primary      searchInCategory
+// @action       近期 DP | 用 uscf.getRecentDPs 查找当前话题近两个月的实测 DP，按成功或失败的条件归纳差异，附发帖人、日期和原帖链接。没有明确话题时问我卡名或关键词。
 // @keyword      uscardforum
 // @keyword      美卡论坛
 // @keyword      DP

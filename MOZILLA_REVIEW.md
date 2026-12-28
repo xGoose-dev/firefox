@@ -1,7 +1,15 @@
-# Mozilla reviewer instructions — xgoose 0.5.25 for Firefox
+# Mozilla reviewer instructions — xgoose 0.5.26 for Firefox
 
 This is an update of the existing listed extension `xgoose@uscard.dev`.
 Public source: https://github.com/xGoose-dev/firefox
+
+## Changes in 0.5.26
+
+The extension host lets clicks and drags reach the page outside the launcher,
+chat panel and share dialog. To check, right-click in a full-page editor, then
+click the launcher and type in the chat panel. The Firefox browser test covers
+right-clicks on a page that stretches the extension host across the viewport.
+This update also adds shortcuts to 39 built-in skills. Permissions are unchanged.
 
 ## Exact build
 

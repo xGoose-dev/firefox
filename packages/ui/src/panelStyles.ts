@@ -13,11 +13,14 @@ export const PANEL_CSS = `
 :host{
   all:initial;
   position:relative;z-index:2147483647;isolation:isolate;
+  pointer-events:none!important;
   font-family:var(--xg-font,system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif);
   font-size:calc(13.5px * var(--xg-font-scale,1));line-height:1.55;
   -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;
   color-scheme:dark light;
 }
+/* Only the visible extension UI should participate in pointer hit testing. */
+.toggle,.panel,.share-sheet{pointer-events:auto}
 :host([data-fullscreen]){visibility:hidden}
 
 /* ── tokens ── */

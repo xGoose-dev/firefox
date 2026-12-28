@@ -1,7 +1,7 @@
 // ==XGooseSkill==
 // @name        eva-awards
 // @namespace   eva
-// @version     0.1.1
+// @version     0.1.2
 // @description EVA Air (BR) award search helper. Booking landing URL + session detection; real ASPX search is gated until a live capture is done.
 // @match       *://booking.evaair.com/*
 // @match       *://www.evaair.com/*
@@ -9,6 +9,7 @@
 // @run-at      document_idle
 // @connect     <self>
 // @primary     bookingUrl
+// @action      Award search link | Use bookingUrl to find the airline’s award search page. Give me the link and walk me through which route, travel dates, cabin and passengers to enter for my trip.
 // @keyword     eva
 // @keyword     EVA Air
 // @keyword     BR

@@ -1,7 +1,7 @@
 // ==XGooseSkill==
 // @name        jal-awards
 // @namespace   jal
-// @version     0.1.1
+// @version     0.1.2
 // @description Japan Airlines (JAL) award search helper. Booking landing URL + session detection; real search is gated until a live capture is done.
 // @match       *://www.jal.co.jp/*
 // @match       *://book-i.jal.co.jp/*
@@ -9,6 +9,7 @@
 // @run-at      document_idle
 // @connect     <self>
 // @primary     bookingUrl
+// @action      Award search link | Use bookingUrl to find the airline’s award search page. Give me the link and walk me through which route, travel dates, cabin and passengers to enter for my trip.
 // @keyword     jal
 // @keyword     japan airlines
 // @keyword     JL
